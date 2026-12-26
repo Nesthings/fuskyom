@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::mpsc::Sender;
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -8,7 +8,9 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use crate::art::ArtRenderer;
 use crate::config;
 use crate::library::{self, Entry};
+use crate::metadata::{MetaCache, TrackMeta};
 use crate::player::{PlayerCommand, PlayerEvent};
+use crate::ui;
 
 #[derive(PartialEq, Eq, Clone, Copy, Debug)]
 pub enum View {
@@ -87,9 +89,19 @@ pub struct App {
 
     pub queue: Vec<PathBuf>,
     pub queue_pos: Option<usize>,
+    /// Cursor del navegador de la cola (vista Now Playing): se mueve con
+    /// ↑/↓ y Enter reproduce la pista resaltada.
+    pub queue_selected: Option<usize>,
 
     // Lista caché de todas las canciones en tu disco para el modo Global
     pub global_queue: Vec<PathBuf>,
+    /// Canal del escaneo global en segundo plano (None si no hay uno activo).
+    global_scan_rx: Option<Receiver<Vec<PathBuf>>>,
+
+    /// Historial de reproducción para que `p` en modos random regrese a la
+    /// pista anterior real en vez de elegir otra al azar.
+    pub history: Vec<PathBuf>,
+    pub history_pos: Option<usize>,
 
     pub play_state: PlayState,
     pub current_track: Option<PathBuf>,
@@ -100,13 +112,22 @@ pub struct App {
     pub random_mode: RandomMode,
 
     pub status: String,
+    pub show_help: bool,
+    /// Errores de decodificación consecutivos: si se acumulan, se detiene la
+    /// reproducción en vez de quedar reintentando pistas corruptas en bucle.
+    pub consecutive_errors: u32,
     pub art: ArtRenderer,
+    pub meta: MetaCache,
+    pub current_meta: TrackMeta,
 
     cmd_tx: Sender<PlayerCommand>,
 }
 
 impl App {
     pub fn new(library_roots: Vec<PathBuf>, cmd_tx: Sender<PlayerCommand>) -> Self {
+        // Clamp por si el archivo de config fue editado a mano con un índice
+        // fuera de rango: indexar THEMES sin validar hacía panic.
+        let theme_idx = config::load_theme().min(ui::THEMES.len() - 1);
         let mut app = Self {
             cwd: PathBuf::new(),
             entries: Vec::new(),
@@ -122,8 +143,8 @@ impl App {
             adding_path: false,
             new_path_input: String::new(),
 
-            theme_idx: config::load_theme(),
-            theme_selected: config::load_theme(),
+            theme_idx,
+            theme_selected: theme_idx,
             show_visualizer: config::load_visualizer(),
             vis_style: config::load_vis_style(),
             settings_focus: SettingsFocus::Directories,
@@ -131,7 +152,11 @@ impl App {
 
             queue: Vec::new(),
             queue_pos: None,
+            queue_selected: None,
             global_queue: Vec::new(),
+            global_scan_rx: None,
+            history: Vec::new(),
+            history_pos: None,
             play_state: PlayState::Stopped,
             current_track: None,
             current_duration: None,
@@ -139,8 +164,12 @@ impl App {
             volume: 1.0,
             repeat: false,
             random_mode: RandomMode::Off,
-            status: "Welcome to fuskyom -- h for keybinds below, 9 for Settings".to_string(),
+            status: "Welcome to fuskyom — ? for keybinds, 9 for Settings".to_string(),
+            show_help: false,
+            consecutive_errors: 0,
             art: ArtRenderer::new(),
+            meta: MetaCache::new(),
+            current_meta: TrackMeta::default(),
             cmd_tx,
         };
 
@@ -300,18 +329,75 @@ impl App {
         let dir = track.parent().unwrap_or(&self.cwd);
         let files = library::audio_files_in(dir).unwrap_or_default();
         let start = files.iter().position(|p| p == track).unwrap_or(0);
-        self.queue = files;
-        self.queue_pos = Some(start);
+        self.set_queue(files, start);
         self.play_current_queue_item();
 
         self.view = View::NowPlaying;
     }
 
+    /// Reemplaza la cola y coloca tanto la pista actual como el cursor del
+    /// navegador de la cola en `start` (o los deja vacíos si no hay pistas).
+    fn set_queue(&mut self, files: Vec<PathBuf>, start: usize) {
+        self.queue = files;
+        self.meta.preload(&self.queue);
+        if self.queue.is_empty() {
+            self.queue_pos = None;
+            self.queue_selected = None;
+        } else {
+            let start = start.min(self.queue.len() - 1);
+            self.queue_pos = Some(start);
+            self.queue_selected = Some(start);
+        }
+    }
+
     fn play_current_queue_item(&mut self) {
         if let Some(pos) = self.queue_pos {
             if let Some(path) = self.queue.get(pos).cloned() {
+                self.queue_selected = Some(pos);
                 let _ = self.cmd_tx.send(PlayerCommand::Play(path));
             }
+        }
+    }
+
+    /// Mueve el cursor de la cola (↑/↓ en la vista Now Playing) sin cambiar
+    /// lo que suena; Enter reproduce la pista resaltada.
+    pub fn move_queue_selection(&mut self, delta: i32) {
+        let len = self.queue.len();
+        if len == 0 {
+            return;
+        }
+        let current = self
+            .queue_selected
+            .or(self.queue_pos)
+            .unwrap_or(0)
+            .min(len - 1) as i32;
+        let next = (current + delta).clamp(0, len as i32 - 1);
+        self.queue_selected = Some(next as usize);
+    }
+
+    pub fn play_selected_queue_item(&mut self) {
+        let Some(idx) = self.queue_selected else {
+            return;
+        };
+        if idx < self.queue.len() {
+            self.queue_pos = Some(idx);
+            self.play_current_queue_item();
+        }
+    }
+
+    /// Cambia a Now Playing manteniendo el cursor de la cola sobre la pista
+    /// actual (o en la primera pista si aún no suena nada).
+    fn enter_now_playing(&mut self) {
+        self.view = View::NowPlaying;
+        if self.queue.is_empty() {
+            self.queue_selected = None;
+        } else {
+            let idx = self
+                .queue_selected
+                .or(self.queue_pos)
+                .unwrap_or(0)
+                .min(self.queue.len() - 1);
+            self.queue_selected = Some(idx);
         }
     }
 
@@ -351,15 +437,17 @@ impl App {
 
                         // Cargamos todo el nuevo álbum a la cola para poder seguir navegando en él
                         if let Ok(files) = library::audio_files_in(dir) {
-                            self.queue = files;
-                            self.queue_pos = self.queue.iter().position(|p| p == &path);
+                            let pos = files.iter().position(|p| p == &path).unwrap_or(0);
+                            self.set_queue(files, pos);
                         }
                     }
 
                     let _ = self.cmd_tx.send(PlayerCommand::Play(path));
+                } else if self.global_scan_rx.is_some() {
+                    self.status = "Global library is still scanning…".to_string();
                 } else {
-                    self.status = "No songs found in global library".to_string();
-                    self.stop();
+                    self.start_global_scan();
+                    self.status = "Scanning library for global random…".to_string();
                 }
             }
             RandomMode::Album => {
@@ -388,7 +476,9 @@ impl App {
 
     pub fn prev_track(&mut self) {
         match self.random_mode {
-            RandomMode::Global | RandomMode::Album => self.next_track(),
+            // Al azar no existe "la anterior" obvia: se usa el historial real
+            // de pistas reproducidas.
+            RandomMode::Global | RandomMode::Album => self.play_history_prev(),
             RandomMode::Off => {
                 if let Some(pos) = self.queue_pos {
                     if pos > 0 {
@@ -396,6 +486,84 @@ impl App {
                         self.play_current_queue_item();
                     }
                 }
+            }
+        }
+    }
+
+    /// Reproduce la pista anterior del historial sin volver a añadirla.
+    fn play_history_prev(&mut self) {
+        let Some(pos) = self.history_pos else {
+            return;
+        };
+        if pos == 0 {
+            self.status = "Start of history".to_string();
+            return;
+        }
+        let target = pos - 1;
+        let Some(path) = self.history.get(target).cloned() else {
+            return;
+        };
+        self.history_pos = Some(target);
+
+        if self.random_mode == RandomMode::Global {
+            if let Some(dir) = path.parent() {
+                self.cwd = dir.to_path_buf();
+                self.refresh_entries();
+                self.selected = self
+                    .entries
+                    .iter()
+                    .position(|e| e.path == path)
+                    .unwrap_or(0);
+                if let Ok(files) = library::audio_files_in(dir) {
+                    let start = files.iter().position(|p| p == &path).unwrap_or(0);
+                    self.set_queue(files, start);
+                }
+            }
+        } else if let Some(i) = self.queue.iter().position(|p| p == &path) {
+            self.queue_pos = Some(i);
+            self.queue_selected = Some(i);
+        } else if let Some(dir) = path.parent() {
+            if let Ok(files) = library::audio_files_in(dir) {
+                let start = files.iter().position(|p| p == &path).unwrap_or(0);
+                self.set_queue(files, start);
+            }
+        }
+
+        let _ = self.cmd_tx.send(PlayerCommand::Play(path));
+    }
+
+    /// Lanza el escaneo de todos los archivos de audio en segundo plano:
+    /// pulsar `d` nunca bloquea la interfaz aunque la biblioteca sea enorme.
+    fn start_global_scan(&mut self) {
+        if self.global_scan_rx.is_some() {
+            return;
+        }
+        let roots = self.library_roots.clone();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let files = library::all_audio_files_global(&roots);
+            let _ = tx.send(files);
+        });
+        self.global_scan_rx = Some(rx);
+    }
+
+    /// Recoge resultados de tareas de fondo (por ahora, el escaneo global).
+    /// Se llama en cada vuelta del bucle principal.
+    pub fn poll_background(&mut self) {
+        let Some(rx) = &self.global_scan_rx else {
+            return;
+        };
+        match rx.try_recv() {
+            Ok(files) => {
+                let count = files.len();
+                self.global_queue = files;
+                self.global_scan_rx = None;
+                self.status = format!("Global random ready · {count} tracks");
+            }
+            Err(mpsc::TryRecvError::Empty) => {}
+            Err(mpsc::TryRecvError::Disconnected) => {
+                self.global_scan_rx = None;
+                self.status = "Global scan failed".to_string();
             }
         }
     }
@@ -415,10 +583,31 @@ impl App {
     pub fn on_player_event(&mut self, event: PlayerEvent) {
         match event {
             PlayerEvent::Started { path, duration } => {
+                // Historial para `p` en modos random: si la pista llega por
+                // navegación hacia atrás ya está apuntada, no se duplica.
+                let is_back_nav = self
+                    .history_pos
+                    .and_then(|i| self.history.get(i))
+                    .map(|p| p == &path)
+                    .unwrap_or(false);
+                if !is_back_nav {
+                    if let Some(i) = self.history_pos {
+                        self.history.truncate(i + 1);
+                    }
+                    if self.history.last() != Some(&path) {
+                        self.history.push(path.clone());
+                    }
+                    self.history_pos = Some(self.history.len().saturating_sub(1));
+                }
+                self.current_meta = self.meta.get(&path);
                 self.current_track = Some(path);
                 self.current_duration = duration;
                 self.position = Duration::ZERO;
                 self.play_state = PlayState::Playing;
+                self.consecutive_errors = 0;
+                if self.queue_pos.is_some() {
+                    self.queue_selected = self.queue_pos;
+                }
             }
             PlayerEvent::Position(pos) => {
                 self.position = pos;
@@ -431,10 +620,18 @@ impl App {
                 };
             }
             PlayerEvent::Finished => {
-                self.next_track();
+                if self.consecutive_errors >= 3 {
+                    let failures = self.consecutive_errors;
+                    self.stop();
+                    self.consecutive_errors = 0;
+                    self.status = format!("Stopped after {failures} tracks failed to play");
+                } else {
+                    self.next_track();
+                }
             }
             PlayerEvent::Error(msg) => {
                 self.status = format!("Error: {msg}");
+                self.consecutive_errors = self.consecutive_errors.saturating_add(1);
             }
         }
     }
@@ -546,6 +743,7 @@ impl App {
 
         match key.code {
             KeyCode::Char('q') => self.should_quit = true,
+            KeyCode::Char('?') => self.show_help = true,
             KeyCode::Tab => {
                 self.settings_focus = match self.settings_focus {
                     SettingsFocus::Directories => SettingsFocus::Themes,
@@ -575,7 +773,7 @@ impl App {
                     }
                 }
                 SettingsFocus::Themes => {
-                    self.theme_selected = (self.theme_selected + 1).min(4);
+                    self.theme_selected = (self.theme_selected + 1).min(ui::THEMES.len() - 1);
                 }
                 SettingsFocus::Options => {
                     self.options_selected = (self.options_selected + 1).min(2);
@@ -612,7 +810,11 @@ impl App {
                         let _ = config::save_vis_style(self.vis_style);
                         self.status = format!(
                             "Visualizer style: {}",
-                            if self.vis_style == 0 { "Bar Chart" } else { "Sparkline" }
+                            if self.vis_style == 0 {
+                                "Bar Chart"
+                            } else {
+                                "Sparkline"
+                            }
                         );
                     } else if self.options_selected == 2 {
                         self.vis_style = 2;
@@ -638,7 +840,7 @@ impl App {
                     self.show_root_picker();
                 }
             }
-            KeyCode::Char('2') => self.view = View::NowPlaying,
+            KeyCode::Char('2') => self.enter_now_playing(),
             KeyCode::Char('9') => {
                 self.view = View::Browser;
                 if self.at_root_picker {
@@ -650,6 +852,11 @@ impl App {
     }
 
     pub fn handle_key(&mut self, key: KeyEvent) {
+        // Cualquier tecla cierra la ayuda y se consume (así `q` no cierra la app).
+        if self.show_help {
+            self.show_help = false;
+            return;
+        }
         if self.search_active {
             self.handle_search_key(key);
             return;
@@ -660,15 +867,46 @@ impl App {
         }
         match key.code {
             KeyCode::Char('q') => self.should_quit = true,
+            KeyCode::Char('?') => self.show_help = true,
             KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                 self.should_quit = true
             }
             KeyCode::Char('/') => self.toggle_search(),
-            KeyCode::Down | KeyCode::Char('j') => self.move_selection(1),
-            KeyCode::Up | KeyCode::Char('k') => self.move_selection(-1),
-            KeyCode::PageDown => self.move_selection(10),
-            KeyCode::PageUp => self.move_selection(-10),
-            KeyCode::Enter => self.enter_or_play(),
+            KeyCode::Down | KeyCode::Char('j') => {
+                if self.view == View::NowPlaying {
+                    self.move_queue_selection(1);
+                } else {
+                    self.move_selection(1);
+                }
+            }
+            KeyCode::Up | KeyCode::Char('k') => {
+                if self.view == View::NowPlaying {
+                    self.move_queue_selection(-1);
+                } else {
+                    self.move_selection(-1);
+                }
+            }
+            KeyCode::PageDown => {
+                if self.view == View::NowPlaying {
+                    self.move_queue_selection(10);
+                } else {
+                    self.move_selection(10);
+                }
+            }
+            KeyCode::PageUp => {
+                if self.view == View::NowPlaying {
+                    self.move_queue_selection(-10);
+                } else {
+                    self.move_selection(-10);
+                }
+            }
+            KeyCode::Enter => {
+                if self.view == View::NowPlaying {
+                    self.play_selected_queue_item();
+                } else {
+                    self.enter_or_play();
+                }
+            }
             KeyCode::Backspace | KeyCode::Char('h') | KeyCode::Left => {
                 if self.view == View::Browser {
                     self.go_up();
@@ -700,9 +938,7 @@ impl App {
                     RandomMode::Off => RandomMode::Album,
                     RandomMode::Album => {
                         if self.global_queue.is_empty() {
-                            self.status = "Escaneando biblioteca global...".to_string();
-                            self.global_queue =
-                                library::all_audio_files_global(&self.library_roots);
+                            self.start_global_scan();
                         }
                         RandomMode::Global
                     }
@@ -714,19 +950,167 @@ impl App {
                     RandomMode::Album => "album",
                     RandomMode::Global => "global",
                 };
-                self.status = format!("Random: {}", mode_str);
+                self.status =
+                    if self.random_mode == RandomMode::Global && self.global_queue.is_empty() {
+                        "Random: global (scanning library…)".to_string()
+                    } else {
+                        format!("Random: {mode_str}")
+                    };
             }
             KeyCode::Char('1') => self.view = View::Browser,
-            KeyCode::Char('2') => self.view = View::NowPlaying,
+            KeyCode::Char('2') => self.enter_now_playing(),
             KeyCode::Char('9') => self.view = View::Settings,
-            KeyCode::Tab => {
-                self.view = match self.view {
-                    View::Browser => View::NowPlaying,
-                    View::NowPlaying => View::Settings,
-                    View::Settings => View::Browser,
-                };
-            }
+            KeyCode::Tab => match self.view {
+                View::Browser => self.enter_now_playing(),
+                View::NowPlaying => self.view = View::Settings,
+                View::Settings => self.view = View::Browser,
+            },
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+    fn key(code: KeyCode) -> KeyEvent {
+        KeyEvent::new(code, KeyModifiers::NONE)
+    }
+
+    fn app_with_queue() -> App {
+        let base = std::env::temp_dir().join(format!("fuskyom-app-test-{}", std::process::id()));
+        std::fs::create_dir_all(&base).unwrap();
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let mut app = App::new(vec![base], tx);
+        app.set_queue(
+            vec![
+                PathBuf::from("/tmp/a.mp3"),
+                PathBuf::from("/tmp/b.mp3"),
+                PathBuf::from("/tmp/c.mp3"),
+            ],
+            0,
+        );
+        app.view = View::NowPlaying;
+        app
+    }
+
+    #[test]
+    fn queue_cursor_moves_and_enter_plays_selected() {
+        let mut app = app_with_queue();
+        app.handle_key(key(KeyCode::Down));
+        app.handle_key(key(KeyCode::Down));
+        assert_eq!(app.queue_selected, Some(2));
+        app.handle_key(key(KeyCode::Up));
+        assert_eq!(app.queue_selected, Some(1));
+        assert_eq!(app.queue_pos, Some(0), "cursor does not change playback");
+        app.handle_key(key(KeyCode::Enter));
+        assert_eq!(app.queue_pos, Some(1));
+        // Se queda en los extremos sin desbordar.
+        app.handle_key(key(KeyCode::Up));
+        app.handle_key(key(KeyCode::Up));
+        assert_eq!(app.queue_selected, Some(0));
+        for _ in 0..10 {
+            app.handle_key(key(KeyCode::Down));
+        }
+        assert_eq!(app.queue_selected, Some(2));
+    }
+
+    #[test]
+    fn repeated_playback_errors_stop_instead_of_looping() {
+        let mut app = app_with_queue();
+        app.on_player_event(PlayerEvent::Error("bad 1".into()));
+        app.on_player_event(PlayerEvent::Finished);
+        assert_eq!(app.queue_pos, Some(1));
+
+        app.on_player_event(PlayerEvent::Error("bad 2".into()));
+        app.on_player_event(PlayerEvent::Finished);
+        assert_eq!(app.queue_pos, Some(2));
+
+        app.on_player_event(PlayerEvent::Error("bad 3".into()));
+        app.on_player_event(PlayerEvent::Finished);
+        assert_eq!(app.play_state, PlayState::Stopped);
+        assert!(app.status.contains("Stopped after 3"));
+        assert_eq!(app.consecutive_errors, 0);
+    }
+
+    #[test]
+    fn error_counter_resets_when_a_track_starts() {
+        let mut app = app_with_queue();
+        app.on_player_event(PlayerEvent::Error("bad".into()));
+        app.on_player_event(PlayerEvent::Started {
+            path: PathBuf::from("/tmp/b.mp3"),
+            duration: None,
+        });
+        assert_eq!(app.consecutive_errors, 0);
+        app.on_player_event(PlayerEvent::Finished);
+        assert_eq!(app.play_state, PlayState::Playing);
+    }
+
+    #[test]
+    fn random_cycle_is_immediate_and_scans_in_background() {
+        let base = std::env::temp_dir().join(format!("fuskyom-scan-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let album = base.join("Album - Artist (2020)");
+        std::fs::create_dir_all(&album).unwrap();
+        std::fs::write(album.join("01.mp3"), b"").unwrap();
+        std::fs::write(album.join("02.mp3"), b"").unwrap();
+
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let mut app = App::new(vec![base.clone()], tx);
+        app.handle_key(key(KeyCode::Char('d')));
+        assert_eq!(app.random_mode, RandomMode::Album);
+        app.handle_key(key(KeyCode::Char('d')));
+        assert_eq!(app.random_mode, RandomMode::Global, "cambia al instante");
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while app.global_queue.is_empty() && std::time::Instant::now() < deadline {
+            app.poll_background();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(app.global_queue.len(), 2);
+
+        app.handle_key(key(KeyCode::Char('d')));
+        assert_eq!(app.random_mode, RandomMode::Off);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn prev_in_random_mode_returns_to_previous_track() {
+        let base = std::env::temp_dir().join(format!("fuskyom-hist-test-{}", std::process::id()));
+        let album = base.join("album");
+        let a = album.join("a.mp3");
+        let b = album.join("b.mp3");
+        let c = album.join("c.mp3");
+
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let mut app = App::new(vec![base.clone()], tx);
+        app.random_mode = RandomMode::Global;
+        for p in [&a, &b, &c] {
+            app.on_player_event(PlayerEvent::Started {
+                path: p.clone(),
+                duration: None,
+            });
+        }
+        assert_eq!(app.history, vec![a.clone(), b.clone(), c.clone()]);
+        assert_eq!(app.history_pos, Some(2));
+
+        app.prev_track();
+        assert_eq!(app.history_pos, Some(1));
+        // Llega el Started de la pista anterior: no duplica el historial.
+        app.on_player_event(PlayerEvent::Started {
+            path: b.clone(),
+            duration: None,
+        });
+        assert_eq!(app.history.len(), 3);
+        assert_eq!(app.history_pos, Some(1));
+        assert_eq!(app.current_track, Some(b.clone()));
+
+        app.prev_track();
+        assert_eq!(app.history_pos, Some(0));
+        app.prev_track();
+        assert_eq!(app.history_pos, Some(0));
+        assert_eq!(app.status, "Start of history");
     }
 }

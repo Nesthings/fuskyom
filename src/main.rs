@@ -2,6 +2,7 @@ mod app;
 mod art;
 mod config;
 mod library;
+mod metadata;
 mod player;
 mod ui;
 mod visualizer;
@@ -15,6 +16,12 @@ use crossterm::event::{self, Event};
 use app::App;
 
 fn main() -> anyhow::Result<()> {
+    if let Err(msg) = acquire_single_instance() {
+        eprintln!("fuskyom: {msg}");
+        eprintln!("Close the other instance or set FUSKYOM_ALLOW_MULTI=1 to override.");
+        std::process::exit(1);
+    }
+
     let library_roots = resolve_library_roots();
 
     silence_stderr_to_log();
@@ -31,6 +38,104 @@ fn main() -> anyhow::Result<()> {
 
     let _ = cmd_tx.send(player::PlayerCommand::Shutdown);
     result
+}
+
+/// Evita que dos instancias de fuskyom reproduzcan música a la vez (una
+/// instancia vieja olvidada en otra terminal es la causa típica de escuchar
+/// varias canciones mezcladas). Usa un lock de archivo que el sistema
+/// operativo libera automáticamente cuando el proceso termina, así que nunca
+/// queda bloqueado por un cierre inesperado.
+fn acquire_single_instance() -> Result<(), String> {
+    if std::env::var_os("FUSKYOM_ALLOW_MULTI").is_some() {
+        return Ok(());
+    }
+    // Detecta cualquier otra instancia de fuskyom (incluidas versiones
+    // antiguas que no usan el lock), para no acabar con dos músicas a la vez
+    // ni con teclas que parecen no responder por estar en otra ventana.
+    #[cfg(target_os = "linux")]
+    {
+        let others = other_instance_pids();
+        if !others.is_empty() {
+            let list: Vec<String> = others
+                .iter()
+                .map(|(pid, exe)| format!("pid {pid} ({exe})"))
+                .collect();
+            return Err(format!(
+                "another fuskyom process is already running: {}",
+                list.join(", ")
+            ));
+        }
+    }
+    #[cfg(unix)]
+    {
+        use std::io::{Read, Write};
+        use std::os::unix::io::AsRawFd;
+
+        let dir = std::env::var_os("XDG_RUNTIME_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir);
+        let lock_path = dir.join(format!("fuskyom-{}.lock", unsafe { libc::getuid() }));
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(&lock_path)
+            .map_err(|e| format!("could not open {}: {e}", lock_path.display()))?;
+        let locked = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) == 0 };
+        if !locked {
+            let mut pid = String::new();
+            let _ = file.read_to_string(&mut pid);
+            let pid = pid.trim();
+            return Err(if pid.is_empty() {
+                "another fuskyom instance is already running".to_string()
+            } else {
+                format!("another fuskyom instance is already running (pid {pid})")
+            });
+        }
+        let _ = file.set_len(0);
+        let _ = writeln!(file, "{}", std::process::id());
+        let _ = file.flush();
+        // Mantener el descriptor abierto durante toda la vida del proceso
+        // conserva el lock; el kernel lo suelta al salir.
+        std::mem::forget(file);
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    {
+        Ok(())
+    }
+}
+
+/// Lista de otros procesos llamados `fuskyom` (pid y ruta del ejecutable),
+/// leída de /proc. Devuelve vacío en sistemas sin /proc.
+#[cfg(target_os = "linux")]
+fn other_instance_pids() -> Vec<(u32, String)> {
+    let mut out = Vec::new();
+    let me = std::process::id();
+    let Ok(entries) = std::fs::read_dir("/proc") else {
+        return out;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(pid) = name.to_str().and_then(|s| s.parse::<u32>().ok()) else {
+            continue;
+        };
+        if pid == me {
+            continue;
+        }
+        let is_fuskyom = std::fs::read_to_string(entry.path().join("comm"))
+            .map(|c| c.trim() == "fuskyom")
+            .unwrap_or(false);
+        if !is_fuskyom {
+            continue;
+        }
+        let exe = std::fs::read_link(entry.path().join("exe"))
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|_| "unknown".to_string());
+        out.push((pid, exe));
+    }
+    out
 }
 
 /// Decides which directories to browse on startup, in priority order:
@@ -121,6 +226,7 @@ fn run_app(
     osc: &mut visualizer::OscillatorState,
 ) -> anyhow::Result<()> {
     loop {
+        app.poll_background();
         // Pull new audio samples.
         osc.poll();
 
