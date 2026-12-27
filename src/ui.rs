@@ -366,9 +366,13 @@ pub fn draw(frame: &mut Frame, app: &mut App, scope: &ScopeBuffer) {
     let root = frame.area();
     // El logo ASCII (arte braille a color) sustituye a la leyenda "FUSKYOM —
     // Terminal Music Player" cuando hay espacio real para verlo con detalle.
-    let logo_fits = root.width >= 96 && root.height >= 16;
+    // La cabecera también crece a 3 filas para pestañas con icono ASCII.
+    let logo_fits = root.width >= 88
+        && root.height >= 16
+        && root.width
+            >= TAB_BROWSER_W + TAB_GAP + TAB_NOW_W + TAB_SETTINGS_W + crate::logo::LOGO_WIDTH + 2;
     let header_h = if logo_fits {
-        crate::logo::LOGO_HEIGHT
+        crate::logo::LOGO_HEIGHT.max(3)
     } else {
         1
     };
@@ -398,6 +402,93 @@ pub fn draw(frame: &mut Frame, app: &mut App, scope: &ScopeBuffer) {
     }
 }
 
+const TAB_BROWSER_W: u16 = 15;
+const TAB_NOW_W: u16 = 19;
+const TAB_SETTINGS_W: u16 = 16;
+const TAB_GAP: u16 = 1;
+
+// Iconos braille de 3×2 celdas (6×8 puntos): carpeta, play y engranaje.
+const ICON_FOLDER: [&str; 2] = ["⣿⣶⣶", "⣿⣿⣿"];
+const ICON_PLAY: [&str; 2] = ["⣷⣤⣀", "⡿⠛⠉"];
+const ICON_GEAR: [&str; 2] = ["⣴⠿⣦", "⠻⣶⠟"];
+
+/// Fondo de pestaña inactiva: mezcla del borde con el texto para que las
+/// pestañas se lean como botones y no se pierdan sobre el fondo del terminal.
+fn tab_inactive_bg(theme: &Theme) -> Color {
+    lerp_color(theme.border, theme.fg, 0.22)
+}
+
+fn draw_tab_button(
+    frame: &mut Frame,
+    rect: Rect,
+    theme: &Theme,
+    active: bool,
+    icon: [&str; 2],
+    label: &str,
+) {
+    if rect.width == 0 || rect.height == 0 {
+        return;
+    }
+    let width = rect.width as usize;
+    let bg = if active {
+        theme.highlight_bg
+    } else {
+        tab_inactive_bg(theme)
+    };
+    let fg = if active { theme.highlight_fg } else { theme.fg };
+    let icon_fg = if active {
+        theme.highlight_fg
+    } else {
+        theme.primary
+    };
+    let bold = if active {
+        Modifier::BOLD
+    } else {
+        Modifier::empty()
+    };
+    let label_style = Style::default().fg(fg).bg(bg).add_modifier(bold);
+    let icon_style = Style::default().fg(icon_fg).bg(bg).add_modifier(bold);
+    let fill = Style::default().bg(bg);
+
+    if rect.height >= 3 {
+        let label = truncate_end(label, width.saturating_sub(5));
+        let lbl_w = width_of(&label);
+        let used_top = 5; // " " + icono (3) + " "
+        let used_bottom = used_top + lbl_w;
+        let pad_top = " ".repeat(width.saturating_sub(used_top));
+        let pad_bottom = " ".repeat(width.saturating_sub(used_bottom));
+        let lines = vec![
+            Line::from(vec![
+                Span::styled(format!(" {} ", icon[0]), icon_style),
+                Span::styled(pad_top, fill),
+            ]),
+            Line::from(vec![
+                Span::styled(format!(" {} ", icon[1]), icon_style),
+                Span::styled(label, label_style),
+                Span::styled(pad_bottom, fill),
+            ]),
+            Line::from(Span::styled(" ".repeat(width), fill)),
+        ];
+        frame.render_widget(
+            Paragraph::new(lines),
+            Rect {
+                x: rect.x,
+                y: rect.y,
+                width: rect.width,
+                height: 3,
+            },
+        );
+    } else {
+        let text = truncate_end(&format!(" {label} "), width);
+        let used = width_of(&text);
+        let line = Line::from(vec![
+            Span::styled(text, label_style),
+            Span::styled(" ".repeat(width.saturating_sub(used)), fill),
+        ]);
+        frame.render_widget(Paragraph::new(line), rect);
+    }
+}
+
 fn draw_tab_bar(frame: &mut Frame, area: Rect, app: &App) {
     let theme = theme_of(app);
     let make = |label: &str, active: bool| {
@@ -407,36 +498,105 @@ fn draw_tab_bar(frame: &mut Frame, area: Rect, app: &App) {
                 .bg(theme.highlight_bg)
                 .add_modifier(Modifier::BOLD)
         } else {
-            Style::default().fg(theme.dim)
+            Style::default().fg(theme.fg).bg(tab_inactive_bg(theme))
         };
         Span::styled(format!(" {label} "), style)
     };
 
     if area.width >= 88 {
-        let tabs = Layout::default()
-            .direction(Direction::Horizontal)
-            .constraints([
-                Constraint::Length(32),
-                Constraint::Min(0),
-                Constraint::Length(14),
-            ])
-            .split(area);
-
-        let left = Line::from(vec![
-            make("[1] Browser", app.view == View::Browser),
-            Span::raw(" "),
-            make("[2] Now Playing", app.view == View::NowPlaying),
-        ]);
-        frame.render_widget(Paragraph::new(left), tabs[0]);
-
-        let logo_band = tabs[1].width >= crate::logo::LOGO_WIDTH;
-        if area.height >= crate::logo::LOGO_HEIGHT && logo_band {
-            // Logo braille a color centrado; ocupa todas las filas de la cabecera.
-            frame.render_widget(
-                Paragraph::new(crate::logo::lines().to_vec()).alignment(Alignment::Center),
-                tabs[1],
+        let tabs_left = TAB_BROWSER_W + TAB_GAP + TAB_NOW_W;
+        let tabs_right = TAB_SETTINGS_W;
+        if area.height >= 3 {
+            let h = 3;
+            let browser = Rect {
+                x: area.x,
+                y: area.y,
+                width: TAB_BROWSER_W,
+                height: h,
+            };
+            let playing = Rect {
+                x: area.x + TAB_BROWSER_W + TAB_GAP,
+                y: area.y,
+                width: TAB_NOW_W,
+                height: h,
+            };
+            let settings = Rect {
+                x: area.x + area.width.saturating_sub(TAB_SETTINGS_W),
+                y: area.y,
+                width: TAB_SETTINGS_W,
+                height: h,
+            };
+            draw_tab_button(
+                frame,
+                browser,
+                theme,
+                app.view == View::Browser,
+                ICON_FOLDER,
+                "1 Browser",
             );
+            draw_tab_button(
+                frame,
+                playing,
+                theme,
+                app.view == View::NowPlaying,
+                ICON_PLAY,
+                "2 Now Playing",
+            );
+            draw_tab_button(
+                frame,
+                settings,
+                theme,
+                app.view == View::Settings,
+                ICON_GEAR,
+                "9 Settings",
+            );
+
+            // Logo braille centrado respecto al ancho COMPLETO del terminal.
+            let logo_x = area.x + area.width.saturating_sub(crate::logo::LOGO_WIDTH) / 2;
+            let fits = logo_x > area.x + tabs_left
+                && logo_x + crate::logo::LOGO_WIDTH
+                    <= area.x + area.width.saturating_sub(tabs_right)
+                && h >= crate::logo::LOGO_HEIGHT;
+            if fits {
+                let logo_rect = Rect {
+                    x: logo_x,
+                    y: area.y,
+                    width: crate::logo::LOGO_WIDTH,
+                    height: crate::logo::LOGO_HEIGHT,
+                };
+                frame.render_widget(Paragraph::new(crate::logo::lines().to_vec()), logo_rect);
+            } else {
+                let mid = Rect {
+                    x: area.x + tabs_left + 1,
+                    y: area.y,
+                    width: area.width.saturating_sub(tabs_left + tabs_right + 2),
+                    height: 1,
+                };
+                let center = Line::from(vec![Span::styled(
+                    "FUSKYOM — Terminal Music Player",
+                    Style::default()
+                        .fg(theme.primary)
+                        .add_modifier(Modifier::BOLD),
+                )]);
+                frame.render_widget(Paragraph::new(center).alignment(Alignment::Center), mid);
+            }
         } else {
+            // Cabecera de una sola fila (terminales bajas): pestañas compactas
+            // con chip de fondo y leyenda centrada.
+            let tabs = Layout::default()
+                .direction(Direction::Horizontal)
+                .constraints([
+                    Constraint::Length(tabs_left),
+                    Constraint::Min(0),
+                    Constraint::Length(tabs_right),
+                ])
+                .split(area);
+            let left = Line::from(vec![
+                make("[1] Browser", app.view == View::Browser),
+                Span::raw(" "),
+                make("[2] Now Playing", app.view == View::NowPlaying),
+            ]);
+            frame.render_widget(Paragraph::new(left), tabs[0]);
             let center = Line::from(vec![Span::styled(
                 "FUSKYOM — Terminal Music Player",
                 Style::default()
@@ -444,10 +604,9 @@ fn draw_tab_bar(frame: &mut Frame, area: Rect, app: &App) {
                     .add_modifier(Modifier::BOLD),
             )]);
             frame.render_widget(Paragraph::new(center).alignment(Alignment::Center), tabs[1]);
+            let right = Line::from(vec![make("[9] Settings", app.view == View::Settings)]);
+            frame.render_widget(Paragraph::new(right).alignment(Alignment::Right), tabs[2]);
         }
-
-        let right = Line::from(vec![make("[9] Settings", app.view == View::Settings)]);
-        frame.render_widget(Paragraph::new(right).alignment(Alignment::Right), tabs[2]);
     } else {
         // Terminal angosta: pestañas compactas, sin marca central que se solape.
         let (b, n, s) = if area.width >= 42 {
@@ -1840,6 +1999,46 @@ mod tests {
         let out = render_with_scope(&mut app, 150, 52, &empty);
         assert!(out.contains("no signal"));
         assert!(!out.contains("dBFS"));
+    }
+
+    #[test]
+    fn header_has_ascii_icons_and_logo_centered_on_full_width() {
+        let (base, _) = fixture();
+        let mut app = make_app(&base);
+        let (w, h) = (130u16, 40u16);
+        let backend = TestBackend::new(w, h);
+        let mut terminal = Terminal::new(backend).unwrap();
+        let scope = ScopeBuffer::new();
+        terminal.draw(|f| draw(f, &mut app, &scope)).unwrap();
+        let buf = terminal.backend().buffer();
+
+        // El logo queda centrado respecto al ancho completo del terminal.
+        let lx = (w - crate::logo::LOGO_WIDTH) / 2;
+        for (r, line) in crate::logo::lines().iter().enumerate() {
+            let mut x = lx;
+            for span in &line.spans {
+                for ch in span.content.chars() {
+                    assert_eq!(
+                        buf[(x, r as u16)].symbol(),
+                        ch.to_string(),
+                        "logo en x={x}, y={r}"
+                    );
+                    x += width_of(&ch.to_string()) as u16;
+                }
+            }
+        }
+
+        // Las tres pestañas muestran su etiqueta y su icono ASCII.
+        let out = render(&mut app, w, h);
+        assert!(out.contains("1 Browser"));
+        assert!(out.contains("2 Now Playing"));
+        assert!(out.contains("9 Settings"));
+        for icon in [ICON_FOLDER, ICON_PLAY, ICON_GEAR] {
+            assert!(
+                out.lines().take(3).collect::<String>().contains(icon[0]),
+                "icono {icon:?} visible en la cabecera"
+            );
+        }
     }
 
     #[test]
