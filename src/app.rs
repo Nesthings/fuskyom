@@ -819,7 +819,7 @@ impl App {
                     } else if self.options_selected == 2 {
                         self.vis_style = 2;
                         let _ = config::save_vis_style(self.vis_style);
-                        self.status = "Visualizer style: Oscillator".to_string();
+                        self.status = "Visualizer style: Oscilloscope".to_string();
                     }
                 }
             },

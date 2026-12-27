@@ -5,7 +5,9 @@ use std::time::Duration;
 
 use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
+use ratatui::symbols::Marker;
 use ratatui::text::{Line, Span, Text};
+use ratatui::widgets::canvas::{Canvas, Line as CanvasLine};
 use ratatui::widgets::{
     Bar, BarChart, BarGroup, Block, BorderType, Borders, Clear, Gauge, List, ListItem, ListState,
     Paragraph, Sparkline,
@@ -15,7 +17,7 @@ use ratatui::Frame;
 use crate::app::{App, PlayState, RandomMode, SettingsFocus, View};
 use crate::art::ArtState;
 use crate::library;
-use crate::visualizer::OscillatorState;
+use crate::scope::{dbfs, envelope, fmt_rate, levels, ScopeBuffer, WINDOW_MS};
 
 pub struct Theme {
     pub name: &'static str,
@@ -360,7 +362,7 @@ fn render_art_centered(frame: &mut Frame, area: Rect, text: Text<'static>) {
 
 // ── Dibujado principal ────────────────────────────────────────────────────────
 
-pub fn draw(frame: &mut Frame, app: &mut App, osc: &OscillatorState) {
+pub fn draw(frame: &mut Frame, app: &mut App, scope: &ScopeBuffer) {
     let root = frame.area();
     let chunks = Layout::default()
         .direction(Direction::Vertical)
@@ -376,7 +378,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, osc: &OscillatorState) {
 
     match app.view {
         View::Browser => draw_browser(frame, chunks[1], app),
-        View::NowPlaying => draw_now_playing(frame, chunks[1], app, osc),
+        View::NowPlaying => draw_now_playing(frame, chunks[1], app, scope),
         View::Settings => draw_settings(frame, chunks[1], app),
     }
 
@@ -735,7 +737,7 @@ fn draw_search_box(frame: &mut Frame, area: Rect, app: &App) {
     frame.render_widget(box_widget, area);
 }
 
-fn draw_now_playing(frame: &mut Frame, area: Rect, app: &mut App, osc: &OscillatorState) {
+fn draw_now_playing(frame: &mut Frame, area: Rect, app: &mut App, scope: &ScopeBuffer) {
     // Pantalla ancha: arte a la izquierda, pista y cola a la derecha.
     // Pantalla angosta: todo apilado en vertical.
     if area.width >= 84 && area.height >= 18 {
@@ -746,7 +748,7 @@ fn draw_now_playing(frame: &mut Frame, area: Rect, app: &mut App, osc: &Oscillat
             .constraints([Constraint::Length(art_width), Constraint::Min(34)])
             .split(area);
 
-        draw_art_column(frame, cols[0], app, osc);
+        draw_art_column(frame, cols[0], app, scope);
 
         let right = Layout::default()
             .direction(Direction::Vertical)
@@ -769,7 +771,7 @@ fn draw_now_playing(frame: &mut Frame, area: Rect, app: &mut App, osc: &Oscillat
                     Constraint::Min(3),
                 ])
                 .split(area);
-            draw_art_column(frame, rows[0], app, osc);
+            draw_art_column(frame, rows[0], app, scope);
             draw_track_panel(frame, rows[1], app);
             draw_queue_panel(frame, rows[2], app);
         } else {
@@ -783,7 +785,7 @@ fn draw_now_playing(frame: &mut Frame, area: Rect, app: &mut App, osc: &Oscillat
     }
 }
 
-fn draw_art_column(frame: &mut Frame, area: Rect, app: &mut App, osc: &OscillatorState) {
+fn draw_art_column(frame: &mut Frame, area: Rect, app: &mut App, scope: &ScopeBuffer) {
     let theme = theme_of(app);
     let block = panel("Album Art", theme, false);
     let inner = block.inner(area);
@@ -846,10 +848,15 @@ fn draw_art_column(frame: &mut Frame, area: Rect, app: &mut App, osc: &Oscillato
 
         let vis_area = art_layout[2];
         if app.vis_style == 2 {
-            osc.draw(frame, vis_area);
+            let active = app.current_track.is_some()
+                && matches!(app.play_state, PlayState::Playing | PlayState::Paused);
+            draw_scope(frame, vis_area, theme, scope, active);
             return;
         }
-        let mut data = Vec::new();
+        // Barras y sparkline también usan la señal real (picos y RMS por
+        // bloque), no una animación inventada.
+        let rate = scope.sample_rate() as usize;
+        let snap = scope.snapshot((rate / 20).max(256));
         let num_bars = (vis_area.width / 3).max(1) as usize;
         let num_spark = vis_area.width.max(1) as usize;
         let elements = if app.vis_style == 0 {
@@ -857,23 +864,16 @@ fn draw_art_column(frame: &mut Frame, area: Rect, app: &mut App, osc: &Oscillato
         } else {
             num_spark
         };
-        let is_playing = app.play_state == PlayState::Playing;
-
-        for i in 0..elements {
-            let mut val = 0;
-            if is_playing {
-                val = ((app.position.as_millis() / 40) as u64 + (i as u64 * 11)) % 100;
-                val = ((val as f32 / 100.0).powf(1.5) * 100.0) as u64;
-            } else if app.current_track.is_some() {
-                val = 10;
-            }
-            data.push(val);
-        }
+        let stats = levels(&snap.samples, elements);
 
         if app.vis_style == 0 {
-            let bars: Vec<Bar> = data
-                .into_iter()
-                .map(|v| Bar::default().value(v).text_value(String::new()))
+            let bars: Vec<Bar> = stats
+                .iter()
+                .map(|(peak, _)| {
+                    Bar::default()
+                        .value((peak * 100.0).round() as u64)
+                        .text_value(String::new())
+                })
                 .collect();
             let bg = BarGroup::default().bars(&bars);
             let barchart = BarChart::default()
@@ -884,6 +884,10 @@ fn draw_art_column(frame: &mut Frame, area: Rect, app: &mut App, osc: &Oscillato
                 .bar_style(Style::default().fg(theme.primary));
             frame.render_widget(barchart, vis_area);
         } else {
+            let data: Vec<u64> = stats
+                .iter()
+                .map(|(_, rms)| (rms * 100.0).round() as u64)
+                .collect();
             let sparkline = Sparkline::default()
                 .data(&data)
                 .max(100)
@@ -891,6 +895,103 @@ fn draw_art_column(frame: &mut Frame, area: Rect, app: &mut App, osc: &Oscillato
             frame.render_widget(sparkline, vis_area);
         }
     }
+}
+
+/// Mezcla lineal de dos colores RGB (para el degradado del trazo).
+fn lerp_color(a: Color, b: Color, t: f32) -> Color {
+    let t = t.clamp(0.0, 1.0);
+    match (a, b) {
+        (Color::Rgb(r1, g1, b1), Color::Rgb(r2, g2, b2)) => {
+            let mix = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
+            Color::Rgb(mix(r1, r2), mix(g1, g2), mix(b1, b2))
+        }
+        _ => b,
+    }
+}
+
+/// Osciloscopio de FUSKYOM: trazo braille con disparo por cruce de cero y
+/// degradado del color primario al de acento del tema. La ventana temporal es
+/// fija (~40 ms) para ver la forma de la onda, no una mera barra de nivel.
+fn draw_scope(frame: &mut Frame, area: Rect, theme: &Theme, scope: &ScopeBuffer, active: bool) {
+    if area.width < 12 || area.height < 3 {
+        return;
+    }
+    // Se pide el doble de ventana para poder disparar dentro de la 2ª mitad.
+    let request_frames = {
+        let rate = scope.sample_rate() as u64;
+        ((rate * WINDOW_MS as u64) / 1000).clamp(64, 8192) as usize
+    };
+    let snap = scope.snapshot(request_frames * 2);
+    let window_frames = snap.frames_for_ms(WINDOW_MS);
+    let peak_label = match dbfs(snap.peak) {
+        Some(db) => format!("{db:>5.1} dBFS"),
+        None => "no signal".to_string(),
+    };
+    let ch_label = if snap.channels >= 2 { "stereo" } else { "mono" };
+    let raw_title = format!(
+        " Oscilloscope · {} · {} · {} ",
+        fmt_rate(snap.sample_rate),
+        ch_label,
+        peak_label
+    );
+    let title = truncate_end(&raw_title, area.width.saturating_sub(2) as usize);
+    let block = panel(&title, theme, false);
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    if inner.width == 0 || inner.height == 0 {
+        return;
+    }
+
+    let dots_x = (inner.width as usize * 2).max(2);
+    let showing = active && snap.has_signal();
+    let window = if showing {
+        snap.triggered(window_frames)
+    } else {
+        Vec::new()
+    };
+    let env = envelope(&window, dots_x);
+    let colors: Vec<Color> = (0..dots_x)
+        .map(|i| {
+            lerp_color(
+                theme.primary,
+                theme.accent,
+                i as f32 / (dots_x - 1).max(1) as f32,
+            )
+        })
+        .collect();
+    let x_max = dots_x as f64;
+    let zero_color = theme.border;
+    let canvas = Canvas::default()
+        .marker(Marker::Braille)
+        .x_bounds([0.0, x_max])
+        .y_bounds([-1.05, 1.05])
+        .paint(move |ctx| {
+            ctx.draw(&CanvasLine {
+                x1: 0.0,
+                y1: 0.0,
+                x2: x_max,
+                y2: 0.0,
+                color: zero_color,
+            });
+            if !showing {
+                return;
+            }
+            for (i, (lo, hi)) in env.iter().enumerate() {
+                let x = i as f64 + 0.5;
+                // Un mínimo de altura garantiza que la línea se vea aunque el
+                // bloque sea plano (silencio entre notas, DC, etc.).
+                let lo = (*lo - 0.01).clamp(-1.05, 1.05) as f64;
+                let hi = (*hi + 0.01).clamp(-1.05, 1.05) as f64;
+                ctx.draw(&CanvasLine {
+                    x1: x,
+                    y1: lo,
+                    x2: x,
+                    y2: hi.max(lo),
+                    color: colors[i],
+                });
+            }
+        });
+    frame.render_widget(canvas, inner);
 }
 
 fn draw_track_panel(frame: &mut Frame, area: Rect, app: &mut App) {
@@ -1129,9 +1230,9 @@ fn draw_options_panel(frame: &mut Frame, area: Rect, app: &App) {
         _ => "[ ] Style: Bar chart / Sparkline".to_string(),
     };
     let osc_text = if app.vis_style == 2 {
-        "[*] Style: Oscillator"
+        "[*] Style: Oscilloscope"
     } else {
-        "[ ] Style: Oscillator"
+        "[ ] Style: Oscilloscope"
     };
     let width = area.width.saturating_sub(6) as usize;
     let items = vec![
@@ -1449,11 +1550,14 @@ mod tests {
     }
 
     fn render(app: &mut App, w: u16, h: u16) -> String {
+        let scope = ScopeBuffer::new();
+        render_with_scope(app, w, h, &scope)
+    }
+
+    fn render_with_scope(app: &mut App, w: u16, h: u16, scope: &ScopeBuffer) -> String {
         let backend = TestBackend::new(w, h);
         let mut terminal = Terminal::new(backend).unwrap();
-        let (_tx, rx) = std::sync::mpsc::channel();
-        let osc = OscillatorState::new(rx);
-        terminal.draw(|f| draw(f, app, &osc)).unwrap();
+        terminal.draw(|f| draw(f, app, scope)).unwrap();
         let buffer = terminal.backend().buffer();
         let mut out = String::new();
         for y in 0..h {
@@ -1580,9 +1684,8 @@ mod tests {
         let (w, h) = (130u16, 34u16);
         let backend = TestBackend::new(w, h);
         let mut terminal = Terminal::new(backend).unwrap();
-        let (_tx, rx) = std::sync::mpsc::channel();
-        let osc = OscillatorState::new(rx);
-        terminal.draw(|f| draw(f, &mut app, &osc)).unwrap();
+        let scope = ScopeBuffer::new();
+        terminal.draw(|f| draw(f, &mut app, &scope)).unwrap();
         let buf = terminal.backend().buffer();
 
         let mut found = None;
@@ -1656,6 +1759,60 @@ mod tests {
             assert!(!out.trim().is_empty(), "help overlay empty at {w}x{h}");
             app.show_help = false;
         }
+    }
+
+    #[test]
+    fn visualizer_styles_render_real_audio_and_scope_braille() {
+        use crate::app::PlayState;
+        use crate::scope::SampleTap;
+        use rodio::buffer::SamplesBuffer;
+
+        let (base, album) = fixture();
+        let mut app = make_app(&base);
+        let track = album.join("02 - Second.mp3");
+        app.current_meta = app.meta.get(&track);
+        app.current_track = Some(track.clone());
+        app.queue = vec![track.clone()];
+        app.queue_pos = Some(0);
+        app.view = View::NowPlaying;
+        app.show_visualizer = true;
+        app.play_state = PlayState::Playing;
+
+        // Señal de prueba: seno de 440 Hz a 44.1 kHz, 200 ms.
+        let scope = ScopeBuffer::new_handle();
+        let pcm: Vec<i16> = (0..8820)
+            .map(|n| {
+                let t = n as f32 / 44_100.0;
+                ((2.0 * std::f32::consts::PI * 440.0 * t).sin() * 24_000.0) as i16
+            })
+            .collect();
+        let _: Vec<i16> =
+            SampleTap::new(SamplesBuffer::new(1, 44_100, pcm), scope.clone()).collect();
+
+        // Estilo osciloscopio: título con lectura y trazo braille real.
+        app.vis_style = 2;
+        let out = render_with_scope(&mut app, 130, 40, &scope);
+        assert!(out.contains("Oscilloscope"), "título del osciloscopio");
+        assert!(out.contains("44.1 kHz"));
+        assert!(out.contains("dBFS"));
+        assert!(
+            out.chars().any(|c| ('\u{2800}'..='\u{28FF}').contains(&c)),
+            "el osciloscopio debe dibujar braille"
+        );
+
+        // Barras y sparkline no deben fallar con señal real.
+        for style in [0usize, 1] {
+            app.vis_style = style;
+            let out = render_with_scope(&mut app, 130, 40, &scope);
+            assert!(out.contains("Album Art"));
+        }
+
+        // Sin señal el osciloscopio muestra "no signal" (solo la línea cero).
+        let empty = ScopeBuffer::new();
+        app.vis_style = 2;
+        let out = render_with_scope(&mut app, 130, 40, &empty);
+        assert!(out.contains("no signal"));
+        assert!(!out.contains("dBFS"));
     }
 
     #[test]

@@ -3,9 +3,12 @@ use std::io::BufReader;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender};
+use std::sync::Arc;
 use std::time::Duration;
 
-use rodio::{Decoder, OutputStream, OutputStreamHandle, Sink, Source};
+use rodio::{Decoder, OutputStream, OutputStreamHandle, Sink};
+
+use crate::scope::{SampleTap, ScopeBuffer};
 
 /// Commands the UI thread sends to the audio thread.
 pub enum PlayerCommand {
@@ -26,53 +29,6 @@ pub enum PlayerEvent {
     Paused(bool),
     Finished,
     Error(String),
-}
-
-/// Wraps a rodio Source and forwards chunks of samples to the spectrum analyzer.
-struct SamplerSource<I> {
-    inner: I,
-    buf: Vec<f32>,
-    chunk: usize,
-    tx: Sender<Vec<f32>>,
-}
-
-impl<I: Source<Item = i16>> SamplerSource<I> {
-    fn new(inner: I, tx: Sender<Vec<f32>>, chunk: usize) -> Self {
-        Self {
-            inner,
-            buf: Vec::with_capacity(chunk),
-            chunk,
-            tx,
-        }
-    }
-}
-
-impl<I: Source<Item = i16>> Iterator for SamplerSource<I> {
-    type Item = i16;
-    fn next(&mut self) -> Option<i16> {
-        let s = self.inner.next()?;
-        self.buf.push(s as f32 / 32768.0);
-        if self.buf.len() >= self.chunk {
-            let chunk = std::mem::replace(&mut self.buf, Vec::with_capacity(self.chunk));
-            let _ = self.tx.send(chunk);
-        }
-        Some(s)
-    }
-}
-
-impl<I: Source<Item = i16>> Source for SamplerSource<I> {
-    fn current_frame_len(&self) -> Option<usize> {
-        self.inner.current_frame_len()
-    }
-    fn channels(&self) -> u16 {
-        self.inner.channels()
-    }
-    fn sample_rate(&self) -> u32 {
-        self.inner.sample_rate()
-    }
-    fn total_duration(&self) -> Option<Duration> {
-        self.inner.total_duration()
-    }
 }
 
 type FileDecoder = Decoder<BufReader<File>>;
@@ -124,14 +80,14 @@ fn open_decoder(path: &Path) -> Result<FileDecoder, String> {
     }
 }
 
-pub fn spawn(event_tx: Sender<PlayerEvent>, sample_tx: Sender<Vec<f32>>) -> Sender<PlayerCommand> {
+pub fn spawn(event_tx: Sender<PlayerEvent>, scope: Arc<ScopeBuffer>) -> Sender<PlayerCommand> {
     let (cmd_tx, cmd_rx): (Sender<PlayerCommand>, Receiver<PlayerCommand>) =
         std::sync::mpsc::channel();
 
     std::thread::spawn(move || {
         let err_tx = event_tx.clone();
         let result = catch_unwind(AssertUnwindSafe(|| {
-            run_audio_thread(event_tx, cmd_rx, sample_tx)
+            run_audio_thread(event_tx, cmd_rx, scope)
         }));
         if result.is_err() {
             let _ = err_tx.send(PlayerEvent::Error(
@@ -146,7 +102,7 @@ pub fn spawn(event_tx: Sender<PlayerEvent>, sample_tx: Sender<Vec<f32>>) -> Send
 fn run_audio_thread(
     event_tx: Sender<PlayerEvent>,
     cmd_rx: Receiver<PlayerCommand>,
-    sample_tx: Sender<Vec<f32>>,
+    scope: Arc<ScopeBuffer>,
 ) {
     let (_stream, stream_handle): (OutputStream, OutputStreamHandle) =
         match OutputStream::try_default() {
@@ -183,7 +139,7 @@ fn run_audio_thread(
                 Ok(source) => {
                     let appended = catch_unwind(AssertUnwindSafe(|| {
                         stop_and_flush(&sink);
-                        sink.append(SamplerSource::new(source, sample_tx.clone(), 1024));
+                        sink.append(SampleTap::new(source, scope.clone()));
                         sink.play();
                     }));
                     if appended.is_ok() {

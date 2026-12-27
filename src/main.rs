@@ -4,11 +4,11 @@ mod config;
 mod library;
 mod metadata;
 mod player;
+mod scope;
 mod ui;
-mod visualizer;
 
 use std::path::PathBuf;
-use std::sync::mpsc;
+use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
 use crossterm::event::{self, Event};
@@ -27,13 +27,12 @@ fn main() -> anyhow::Result<()> {
     silence_stderr_to_log();
 
     let (event_tx, event_rx) = mpsc::channel();
-    let (sample_tx, sample_rx) = mpsc::channel();
-    let cmd_tx = player::spawn(event_tx, sample_tx);
+    let scope = scope::ScopeBuffer::new_handle();
+    let cmd_tx = player::spawn(event_tx, scope.clone());
     let mut app = App::new(library_roots, cmd_tx.clone());
-    let mut osc = visualizer::OscillatorState::new(sample_rx);
 
     let mut terminal = ratatui::init();
-    let result = run_app(&mut terminal, &mut app, &event_rx, &mut osc);
+    let result = run_app(&mut terminal, &mut app, &event_rx, &scope);
     ratatui::restore();
 
     let _ = cmd_tx.send(player::PlayerCommand::Shutdown);
@@ -223,14 +222,11 @@ fn run_app(
     terminal: &mut ratatui::DefaultTerminal,
     app: &mut App,
     event_rx: &mpsc::Receiver<player::PlayerEvent>,
-    osc: &mut visualizer::OscillatorState,
+    scope: &Arc<scope::ScopeBuffer>,
 ) -> anyhow::Result<()> {
     loop {
         app.poll_background();
-        // Pull new audio samples.
-        osc.poll();
-
-        terminal.draw(|frame| ui::draw(frame, app, osc))?;
+        terminal.draw(|frame| ui::draw(frame, app, scope))?;
 
         // Drain any pending events from the audio thread first so the UI
         // reflects the latest playback state before we redraw.
@@ -238,15 +234,19 @@ fn run_app(
             app.on_player_event(event);
         }
 
-        if event::poll(Duration::from_millis(100))? {
+        // El osciloscopio necesita refresco más vivo que el resto de la UI
+        // (~30 fps frente a 10 fps); solo cuando está visible.
+        let tick_ms = if app.show_visualizer && app.vis_style == 2 {
+            33
+        } else {
+            100
+        };
+        if event::poll(Duration::from_millis(tick_ms))? {
             if let Event::Key(key) = event::read()? {
                 if key.kind == crossterm::event::KeyEventKind::Press {
                     app.handle_key(key);
                 }
             }
-        } else {
-            // No input this tick
-            osc.tick();
         }
 
         if app.should_quit {
