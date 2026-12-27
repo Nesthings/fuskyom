@@ -1,10 +1,10 @@
 //! Logo de FUSKYOM en arte braille a color.
 //!
-//! `assets/logo.bin` guarda una rejilla de 64×13 celdas (cada celda = 2×4
+//! `assets/logo.bin` guarda una rejilla de 20×4 celdas (cada celda = 2×4
 //! puntos braille) extraída de la ilustración original: máscara de puntos +
 //! color promedio de los píxeles encendidos. Aquí se convierte una sola vez en
 //! `Line`s de ratatui con el degradado morado→cian original; el ancho de cada
-//! línea es exactamente 64 columnas.
+//! línea es exactamente 20 columnas.
 
 use std::sync::OnceLock;
 
@@ -14,9 +14,9 @@ use ratatui::text::{Line, Span};
 const RAW: &[u8] = include_bytes!("../assets/logo.bin");
 
 /// Ancho en columnas de terminal del logo.
-pub const LOGO_WIDTH: u16 = 64;
+pub const LOGO_WIDTH: u16 = 20;
 /// Alto en filas de terminal del logo.
-pub const LOGO_HEIGHT: u16 = 13;
+pub const LOGO_HEIGHT: u16 = 4;
 
 fn build_lines() -> Vec<Line<'static>> {
     let width = RAW[0] as usize;
@@ -63,7 +63,7 @@ mod tests {
         let lines = lines();
         assert_eq!(lines.len(), LOGO_HEIGHT as usize);
         for line in lines {
-            assert_eq!(line.width(), LOGO_WIDTH as usize, "cada fila mide 64");
+            assert_eq!(line.width(), LOGO_WIDTH as usize, "cada fila mide 20");
         }
         let glyphs: usize = lines
             .iter()
@@ -71,7 +71,7 @@ mod tests {
             .flat_map(|s| s.content.chars())
             .filter(|c| ('\u{2800}'..='\u{28ff}').contains(c))
             .count();
-        assert!(glyphs > 150, "el logo debe tener trazo braille real");
+        assert!(glyphs >= 30, "el logo debe tener trazo braille real");
     }
 
     #[test]

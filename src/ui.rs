@@ -366,7 +366,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, scope: &ScopeBuffer) {
     let root = frame.area();
     // El logo ASCII (arte braille a color) sustituye a la leyenda "FUSKYOM —
     // Terminal Music Player" cuando hay espacio real para verlo con detalle.
-    let logo_fits = root.width >= 116 && root.height >= 28;
+    let logo_fits = root.width >= 96 && root.height >= 16;
     let header_h = if logo_fits {
         crate::logo::LOGO_HEIGHT
     } else {
