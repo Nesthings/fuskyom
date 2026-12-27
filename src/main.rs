@@ -2,6 +2,7 @@ mod app;
 mod art;
 mod config;
 mod library;
+mod logo;
 mod metadata;
 mod player;
 mod scope;

@@ -364,13 +364,21 @@ fn render_art_centered(frame: &mut Frame, area: Rect, text: Text<'static>) {
 
 pub fn draw(frame: &mut Frame, app: &mut App, scope: &ScopeBuffer) {
     let root = frame.area();
+    // El logo ASCII (arte braille a color) sustituye a la leyenda "FUSKYOM —
+    // Terminal Music Player" cuando hay espacio real para verlo con detalle.
+    let logo_fits = root.width >= 116 && root.height >= 28;
+    let header_h = if logo_fits {
+        crate::logo::LOGO_HEIGHT
+    } else {
+        1
+    };
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
-            Constraint::Length(1), // tab bar
-            Constraint::Min(3),    // main content
-            Constraint::Length(3), // now-playing mini bar
-            Constraint::Length(1), // status/help line
+            Constraint::Length(header_h), // cabecera: pestañas + logo ASCII
+            Constraint::Min(3),           // main content
+            Constraint::Length(3),        // now-playing mini bar
+            Constraint::Length(1),        // status/help line
         ])
         .split(root);
 
@@ -421,13 +429,22 @@ fn draw_tab_bar(frame: &mut Frame, area: Rect, app: &App) {
         ]);
         frame.render_widget(Paragraph::new(left), tabs[0]);
 
-        let center = Line::from(vec![Span::styled(
-            "FUSKYOM — Terminal Music Player",
-            Style::default()
-                .fg(theme.primary)
-                .add_modifier(Modifier::BOLD),
-        )]);
-        frame.render_widget(Paragraph::new(center).alignment(Alignment::Center), tabs[1]);
+        let logo_band = tabs[1].width >= crate::logo::LOGO_WIDTH;
+        if area.height >= crate::logo::LOGO_HEIGHT && logo_band {
+            // Logo braille a color centrado; ocupa todas las filas de la cabecera.
+            frame.render_widget(
+                Paragraph::new(crate::logo::lines().to_vec()).alignment(Alignment::Center),
+                tabs[1],
+            );
+        } else {
+            let center = Line::from(vec![Span::styled(
+                "FUSKYOM — Terminal Music Player",
+                Style::default()
+                    .fg(theme.primary)
+                    .add_modifier(Modifier::BOLD),
+            )]);
+            frame.render_widget(Paragraph::new(center).alignment(Alignment::Center), tabs[1]);
+        }
 
         let right = Line::from(vec![make("[9] Settings", app.view == View::Settings)]);
         frame.render_widget(Paragraph::new(right).alignment(Alignment::Right), tabs[2]);
@@ -928,13 +945,21 @@ fn draw_scope(frame: &mut Frame, area: Rect, theme: &Theme, scope: &ScopeBuffer,
         None => "no signal".to_string(),
     };
     let ch_label = if snap.channels >= 2 { "stereo" } else { "mono" };
-    let raw_title = format!(
-        " Oscilloscope · {} · {} · {} ",
-        fmt_rate(snap.sample_rate),
-        ch_label,
-        peak_label
-    );
-    let title = truncate_end(&raw_title, area.width.saturating_sub(2) as usize);
+    let rate_label = fmt_rate(snap.sample_rate);
+    let max_title_w = area.width.saturating_sub(2) as usize;
+    // Título adaptable: primero la versión completa y si el panel es estrecho
+    // va soltando datos (canales, luego rate) antes de recortar a lo bruto.
+    let candidates = [
+        format!(" Oscilloscope · {rate_label} · {ch_label} · {peak_label} "),
+        format!(" Scope · {rate_label} · {peak_label} "),
+        format!(" Scope · {peak_label} "),
+        " Oscilloscope ".to_string(),
+    ];
+    let title = candidates
+        .iter()
+        .find(|c| width_of(c) <= max_title_w)
+        .cloned()
+        .unwrap_or_else(|| truncate_end(&candidates[0], max_title_w));
     let block = panel(&title, theme, false);
     let inner = block.inner(area);
     frame.render_widget(block, area);
@@ -1599,7 +1624,9 @@ mod tests {
         assert!(out.contains("A Very Long Album Name"));
         assert!(out.contains("Some Extremely Long Artist Name"));
         assert!(out.contains("tracks"));
-        assert!(out.contains("Terminal Music Player"));
+        // A 124x34 la cabecera muestra el logo braille en lugar de la leyenda.
+        assert!(out.chars().any(|c| ('\u{2800}'..='\u{28ff}').contains(&c)));
+        assert!(!out.contains("Terminal Music Player"));
         // El resumen de reproducción vive ahora en la barra inferior derecha.
         assert!(out.contains("Stopped"));
         assert!(out.contains("vol 100%"));
@@ -1657,7 +1684,7 @@ mod tests {
             "donation hidden when narrow"
         );
 
-        let wide = render(&mut app, 124, 34);
+        let wide = render(&mut app, 124, 44);
         assert!(wide.contains("buymeacoffee.com/daveness"));
 
         app.show_help = true;
@@ -1791,7 +1818,7 @@ mod tests {
 
         // Estilo osciloscopio: título con lectura y trazo braille real.
         app.vis_style = 2;
-        let out = render_with_scope(&mut app, 130, 40, &scope);
+        let out = render_with_scope(&mut app, 150, 52, &scope);
         assert!(out.contains("Oscilloscope"), "título del osciloscopio");
         assert!(out.contains("44.1 kHz"));
         assert!(out.contains("dBFS"));
@@ -1803,14 +1830,14 @@ mod tests {
         // Barras y sparkline no deben fallar con señal real.
         for style in [0usize, 1] {
             app.vis_style = style;
-            let out = render_with_scope(&mut app, 130, 40, &scope);
+            let out = render_with_scope(&mut app, 150, 52, &scope);
             assert!(out.contains("Album Art"));
         }
 
         // Sin señal el osciloscopio muestra "no signal" (solo la línea cero).
         let empty = ScopeBuffer::new();
         app.vis_style = 2;
-        let out = render_with_scope(&mut app, 130, 40, &empty);
+        let out = render_with_scope(&mut app, 150, 52, &empty);
         assert!(out.contains("no signal"));
         assert!(!out.contains("dBFS"));
     }
