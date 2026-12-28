@@ -242,6 +242,19 @@ pub struct TermRenderer {
     persist_size: (usize, usize),
 }
 
+/// Sustituye emojis/símbolos ausentes en DejaVu por glifos que sí existen.
+fn substitute_glyph(ch: char) -> char {
+    match ch {
+        '📁' | '📂' | '🗁' | '🗀' => '▣',
+        '🎵' | '🎶' | '🎼' | '🎧' | '♫' | '♩' | '♬' => '♪',
+        '✔' | '✅' => '✓',
+        '❌' | '✖' => '✗',
+        '⭐' => '★',
+        '❤' => '♥',
+        _ => ch,
+    }
+}
+
 fn color_from_vt(c: VColor, default: [u8; 3]) -> [u8; 3] {
     match c {
         VColor::Default => default,
@@ -391,8 +404,10 @@ impl TermRenderer {
                     if ch == ' ' || ch.is_control() {
                         continue;
                     }
-                    // Sin glifo en la fuente (emojis, ♪, etc.): se deja el hueco
-                    // en vez de dibujar el cuadro .notdef.
+                    // Los emojis (📁 🎵) no están en DejaVu: se sustituyen por
+                    // glifos equivalentes para no perder los iconos.
+                    let ch = substitute_glyph(ch);
+                    // Sin glifo en ninguna fuente: hueco en vez de cuadro .notdef.
                     let in_primary = if bold {
                         self.font_bold.has_glyph(ch)
                     } else {

@@ -50,6 +50,10 @@ o `--curvature 0.14`; también combo y slider en el panel CRT. fuskyom escribe
 (CRT style y CRT curvature); el host los relee cada 0.45 s y los aplica.
 `F11` / botón / `--fullscreen` alternan pantalla completa.
 
+Glifos: DejaVu Sans Mono no trae emojis; `render.rs::substitute_glyph` cambia
+📁→▣ y 🎵/♪→♪ (y ✅✓, ❌✗, ⭐★, ❤♥) para no perder iconos ni dibujar cuadros
+.notdef. Lo que tampoco exista en el fallback DejaVu Sans se deja en blanco.
+
 ## Cómo está hecho
 
 - `src/session.rs`: `portable-pty` (pty Unix / ConPTY en Windows) + hilo lector
