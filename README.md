@@ -171,7 +171,15 @@ Es código propio (MIT), sin dependencias de Qt ni de cool-retro-term.
 - Crate: `crates/fuskyom-crt` (`portable-pty` + `vt100` + `fontdue` + `eframe`).
 - Compilar: `cargo build --release --workspace` deja `fuskyom` y `fuskyom-crt`
   en `target/release/`; el `--crt` busca `fuskyom-crt` junto a su ejecutable.
-- Atajos: el panel flotante **CRT** permite cambiar fósforo y sliders en vivo.
+- **Estilos CRT** en `9 → Options → CRT style` (Enter cicla): IBM 3278
+  (ámbar), Apple II, Commodore 64, IBM 5151, Macintosh, DEC VT100, Trinitron,
+  Futuristic y Off. Ahí mismo `CRT curvature` cicla el nivel de curvatura
+  (0/5/10/14/18/24/30 %); ambos se guardan en `crt_style.txt` /
+  `crt_curvature.txt` y el front-end los aplica en caliente (también se pueden
+  cambiar desde el panel flotante **CRT** o con `--style` / `--curvature`).
+- **Pantalla completa**: `F11` o el botón del panel CRT; `--fullscreen` al
+  arrancar.
+- Atajos: el panel flotante **CRT** permite cambiar estilo, fósforo y sliders en vivo.
   `--no-crt` desactiva el efecto; `--headless --out x.png` saca una captura.
 - En Windows se utiliza ConPTY; en Linux/macOS, PTY normal. El hijo recibe
   `FUSKYOM_ALLOW_MULTI=1` para no chocar con el lock de instancia única.

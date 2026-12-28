@@ -44,7 +44,155 @@ impl Default for CrtParams {
     }
 }
 
+/// Estilos visuales al estilo cool-retro-term. El orden debe coincidir con
+/// `CRT_STYLES` en `fuskyom/src/config.rs`.
+pub const STYLE_NAMES: [&str; 9] = [
+    "IBM 3278",
+    "Apple II",
+    "Commodore 64",
+    "IBM 5151",
+    "Macintosh",
+    "DEC VT100",
+    "Trinitron",
+    "Futuristic",
+    "Off (no CRT)",
+];
+
+pub fn style_index(name: &str) -> Option<usize> {
+    let n = name.trim().to_ascii_lowercase();
+    if let Ok(i) = n.parse::<usize>() {
+        return if i < STYLE_NAMES.len() { Some(i) } else { None };
+    }
+    STYLE_NAMES
+        .iter()
+        .position(|s| s.to_ascii_lowercase().contains(&n) || n.contains(&s.to_ascii_lowercase()))
+}
+
 impl CrtParams {
+    /// Aplica un preset completo (parámetros de la pantalla, no el tema de la app).
+    pub fn apply_style(&mut self, idx: usize) {
+        let mut p = CrtParams {
+            enabled: true,
+            curvature: 0.10,
+            scanlines: 0.55,
+            glow: 0.55,
+            chroma: 0.0018,
+            noise: 0.035,
+            flicker: 0.012,
+            vignette: 0.35,
+            persistence: 0.35,
+            tint_strength: 0.55,
+            tint: [1.0, 0.62, 0.26],
+            brightness: 1.15,
+        };
+        match idx.min(STYLE_NAMES.len() - 1) {
+            0 => {} // IBM 3278: ámbar P3, base
+            1 => {
+                // Apple II: verde monocromo muy brillante
+                p.curvature = 0.13;
+                p.scanlines = 0.50;
+                p.glow = 0.68;
+                p.chroma = 0.0016;
+                p.noise = 0.050;
+                p.flicker = 0.020;
+                p.vignette = 0.45;
+                p.persistence = 0.45;
+                p.tint = [0.35, 1.0, 0.45];
+                p.tint_strength = 0.82;
+                p.brightness = 1.22;
+            }
+            2 => {
+                // Commodore 64: azul lavanda
+                p.curvature = 0.11;
+                p.scanlines = 0.45;
+                p.glow = 0.55;
+                p.chroma = 0.0022;
+                p.noise = 0.040;
+                p.flicker = 0.015;
+                p.vignette = 0.40;
+                p.persistence = 0.40;
+                p.tint = [0.50, 0.60, 1.0];
+                p.tint_strength = 0.62;
+                p.brightness = 1.18;
+            }
+            3 => {
+                // IBM 5151: verde de alto contraste
+                p.curvature = 0.08;
+                p.scanlines = 0.62;
+                p.glow = 0.60;
+                p.chroma = 0.0014;
+                p.noise = 0.030;
+                p.flicker = 0.010;
+                p.vignette = 0.32;
+                p.persistence = 0.30;
+                p.tint = [0.42, 1.0, 0.55];
+                p.tint_strength = 0.82;
+                p.brightness = 1.25;
+            }
+            4 => {
+                // Macintosh: blanco/gris, poco glow
+                p.curvature = 0.06;
+                p.scanlines = 0.35;
+                p.glow = 0.32;
+                p.chroma = 0.0008;
+                p.noise = 0.020;
+                p.flicker = 0.006;
+                p.vignette = 0.25;
+                p.persistence = 0.25;
+                p.tint = [0.92, 0.95, 1.0];
+                p.tint_strength = 0.50;
+                p.brightness = 1.06;
+            }
+            5 => {
+                // DEC VT100: verde suave
+                p.curvature = 0.07;
+                p.scanlines = 0.50;
+                p.glow = 0.45;
+                p.chroma = 0.0012;
+                p.noise = 0.025;
+                p.flicker = 0.008;
+                p.vignette = 0.30;
+                p.persistence = 0.30;
+                p.tint = [0.70, 1.0, 0.80];
+                p.tint_strength = 0.45;
+                p.brightness = 1.12;
+            }
+            6 => {
+                // Trinitron: color real, curvatura baja
+                p.curvature = 0.05;
+                p.scanlines = 0.55;
+                p.glow = 0.40;
+                p.chroma = 0.0014;
+                p.noise = 0.020;
+                p.flicker = 0.006;
+                p.vignette = 0.28;
+                p.persistence = 0.22;
+                p.tint = [1.0, 1.0, 1.0];
+                p.tint_strength = 0.0;
+                p.brightness = 1.08;
+            }
+            7 => {
+                // Futuristic: cian, mucho glow y curvatura
+                p.curvature = 0.16;
+                p.scanlines = 0.60;
+                p.glow = 0.90;
+                p.chroma = 0.0028;
+                p.noise = 0.055;
+                p.flicker = 0.022;
+                p.vignette = 0.50;
+                p.persistence = 0.50;
+                p.tint = [0.58, 0.90, 1.0];
+                p.tint_strength = 0.40;
+                p.brightness = 1.18;
+            }
+            8 => {
+                p.enabled = false;
+            }
+            _ => {}
+        }
+        *self = p;
+    }
+
     pub fn set_phosphor(&mut self, name: &str) {
         match name {
             "green" => {

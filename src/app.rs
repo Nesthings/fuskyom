@@ -84,6 +84,8 @@ pub struct App {
     pub theme_selected: usize,
     pub show_visualizer: bool,
     pub vis_style: usize,
+    pub crt_style: usize,
+    pub crt_curvature: usize,
     pub settings_focus: SettingsFocus,
     pub options_selected: usize,
 
@@ -147,6 +149,8 @@ impl App {
             theme_selected: theme_idx,
             show_visualizer: config::load_visualizer(),
             vis_style: config::load_vis_style(),
+            crt_style: config::load_crt_style(),
+            crt_curvature: config::load_crt_curvature(),
             settings_focus: SettingsFocus::Directories,
             options_selected: 0,
 
@@ -776,7 +780,7 @@ impl App {
                     self.theme_selected = (self.theme_selected + 1).min(ui::THEMES.len() - 1);
                 }
                 SettingsFocus::Options => {
-                    self.options_selected = (self.options_selected + 1).min(2);
+                    self.options_selected = (self.options_selected + 1).min(4);
                 }
             },
             KeyCode::Up | KeyCode::Char('k') => match self.settings_focus {
@@ -820,6 +824,22 @@ impl App {
                         self.vis_style = 2;
                         let _ = config::save_vis_style(self.vis_style);
                         self.status = "Visualizer style: Oscilloscope".to_string();
+                    } else if self.options_selected == 3 {
+                        self.crt_style = (self.crt_style + 1) % config::CRT_STYLES.len();
+                        let _ = config::save_crt_style(self.crt_style);
+                        self.status = format!(
+                            "CRT style: {}",
+                            config::CRT_STYLES[self.crt_style]
+                        );
+                    } else if self.options_selected == 4 {
+                        let next = config::CRT_CURVATURE_STEPS
+                            .iter()
+                            .copied()
+                            .find(|&v| v > self.crt_curvature)
+                            .unwrap_or(config::CRT_CURVATURE_STEPS[0]);
+                        self.crt_curvature = next;
+                        let _ = config::save_crt_curvature(self.crt_curvature);
+                        self.status = format!("CRT curvature: {}%", self.crt_curvature);
                     }
                 }
             },
@@ -959,7 +979,11 @@ impl App {
             }
             KeyCode::Char('1') => self.view = View::Browser,
             KeyCode::Char('2') => self.enter_now_playing(),
-            KeyCode::Char('9') => self.view = View::Settings,
+            KeyCode::Char('9') => {
+                self.view = View::Settings;
+                self.crt_style = config::load_crt_style();
+                self.crt_curvature = config::load_crt_curvature();
+            }
             KeyCode::Tab => match self.view {
                 View::Browser => self.enter_now_playing(),
                 View::NowPlaying => self.view = View::Settings,

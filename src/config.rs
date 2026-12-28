@@ -134,3 +134,78 @@ pub fn save_vis_style(style: usize) -> std::io::Result<()> {
     write!(file, "{style}")?;
     Ok(())
 }
+
+/// Estilos CRT que entiende el front-end `fuskyom-crt` (mismo orden que en
+/// `crates/fuskyom-crt/src/render.rs`). El índice se guarda en
+/// `crt_style.txt` y el front-end lo aplica en caliente.
+pub const CRT_STYLES: [&str; 9] = [
+    "IBM 3278",
+    "Apple II",
+    "Commodore 64",
+    "IBM 5151",
+    "Macintosh",
+    "DEC VT100",
+    "Trinitron",
+    "Futuristic",
+    "Off (no CRT)",
+];
+
+fn crt_style_path() -> Option<PathBuf> {
+    let mut dir = dirs::config_dir()?;
+    dir.push("fuskyom");
+    Some(dir.join("crt_style.txt"))
+}
+
+pub fn load_crt_style() -> usize {
+    let Some(path) = crt_style_path() else {
+        return 0;
+    };
+    std::fs::read_to_string(path)
+        .unwrap_or_default()
+        .trim()
+        .parse::<usize>()
+        .unwrap_or(0)
+        .min(CRT_STYLES.len() - 1)
+}
+
+pub fn save_crt_style(idx: usize) -> std::io::Result<()> {
+    let path = crt_style_path().ok_or_else(|| {
+        std::io::Error::other("could not determine the config directory for this platform")
+    })?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(path, idx.min(CRT_STYLES.len() - 1).to_string())
+}
+
+/// Nivel de curvatura CRT en porcentaje (0..30). Lo comparten el ajuste de
+/// fuskyom y el front-end `fuskyom-crt`.
+pub const CRT_CURVATURE_STEPS: [usize; 7] = [0, 5, 10, 14, 18, 24, 30];
+
+fn crt_curvature_path() -> Option<PathBuf> {
+    let mut dir = dirs::config_dir()?;
+    dir.push("fuskyom");
+    Some(dir.join("crt_curvature.txt"))
+}
+
+pub fn load_crt_curvature() -> usize {
+    let Some(path) = crt_curvature_path() else {
+        return 10;
+    };
+    std::fs::read_to_string(path)
+        .unwrap_or_default()
+        .trim()
+        .parse::<usize>()
+        .unwrap_or(10)
+        .min(100)
+}
+
+pub fn save_crt_curvature(pct: usize) -> std::io::Result<()> {
+    let path = crt_curvature_path().ok_or_else(|| {
+        std::io::Error::other("could not determine the config directory for this platform")
+    })?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(path, pct.min(100).to_string())
+}

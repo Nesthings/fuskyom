@@ -1418,11 +1418,19 @@ fn draw_options_panel(frame: &mut Frame, area: Rect, app: &App) {
     } else {
         "[ ] Style: Oscilloscope"
     };
+    let crt_name = crate::config::CRT_STYLES
+        .get(app.crt_style)
+        .copied()
+        .unwrap_or("IBM 3278");
+    let crt_text = format!("CRT style: {crt_name}  (Enter: next)");
+    let curv_text = format!("CRT curvature: {}%  (Enter: next)", app.crt_curvature);
     let width = area.width.saturating_sub(6) as usize;
     let items = vec![
         ListItem::new(truncate_end(vis_text, width)),
         ListItem::new(truncate_end(&style_text, width)),
         ListItem::new(truncate_end(osc_text, width)),
+        ListItem::new(truncate_end(&crt_text, width)),
+        ListItem::new(truncate_end(&curv_text, width)),
     ];
 
     let list = List::new(items)
@@ -1431,7 +1439,7 @@ fn draw_options_panel(frame: &mut Frame, area: Rect, app: &App) {
         .highlight_symbol("▸ ");
 
     let mut state = ListState::default();
-    state.select(Some(app.options_selected.min(2)));
+    state.select(Some(app.options_selected.min(4)));
     frame.render_stateful_widget(list, area, &mut state);
 }
 

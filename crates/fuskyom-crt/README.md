@@ -33,6 +33,14 @@ sliders (curvatura, scanlines, bloom, croma, ruido, parpadeo, viñeta,
 persistencia, tinte, brillo, tamaño de fuente). La ventana se puede redimensionar:
 el PTY se ajusta (TIOCSWINSZ / ConPTY) y fuskyom repinta.
 
+## Estilos (presets)
+
+`--style "IBM 3278|Apple II|Commodore 64|IBM 5151|Macintosh|DEC VT100|Trinitron|Futuristic|Off"`
+o `--curvature 0.14`; también combo y slider en el panel CRT. fuskyom escribe
+`<config>/fuskyom/crt_style.txt` y `crt_curvature.txt` desde `9 → Options`
+(CRT style y CRT curvature); el host los relee cada 0.45 s y los aplica.
+`F11` / botón / `--fullscreen` alternan pantalla completa.
+
 ## Cómo está hecho
 
 - `src/session.rs`: `portable-pty` (pty Unix / ConPTY en Windows) + hilo lector

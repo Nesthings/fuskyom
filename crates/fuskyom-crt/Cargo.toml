@@ -10,4 +10,5 @@ vt100 = "0.15"
 portable-pty = { path = "../vendor/portable-pty" }
 fontdue = "0.9"
 anyhow = "1"
+dirs = "6.0"
 image = { version = "0.25", default-features = false, features = ["png"] }

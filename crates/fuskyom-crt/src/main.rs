@@ -52,6 +52,61 @@ pub fn log_line(msg: &str) {
     }
 }
 
+fn cfg_dir() -> Option<PathBuf> {
+    dirs::config_dir().map(|d| d.join("fuskyom"))
+}
+
+fn read_style_file() -> Option<usize> {
+    let path = cfg_dir()?.join("crt_style.txt");
+    let v: usize = std::fs::read_to_string(path).ok()?.trim().parse().ok()?;
+    if v < render::STYLE_NAMES.len() { Some(v) } else { None }
+}
+
+fn write_style_file(idx: usize) {
+    let Some(dir) = cfg_dir() else { return };
+    let _ = std::fs::create_dir_all(&dir);
+    let _ = std::fs::write(
+        dir.join("crt_style.txt"),
+        idx.min(render::STYLE_NAMES.len() - 1).to_string(),
+    );
+}
+
+fn read_curv_file() -> Option<f32> {
+    let path = cfg_dir()?.join("crt_curvature.txt");
+    let pct: f32 = std::fs::read_to_string(path).ok()?.trim().parse().ok()?;
+    Some((pct / 100.0).clamp(0.0, 0.4))
+}
+
+fn write_curv_file(curv: f32) {
+    let Some(dir) = cfg_dir() else { return };
+    let _ = std::fs::create_dir_all(&dir);
+    let pct = (curv * 100.0).round().clamp(0.0, 40.0) as i32;
+    let _ = std::fs::write(dir.join("crt_curvature.txt"), pct.to_string());
+}
+
+/// (estilo, params) iniciales a partir de --style/--curvature/--phosphor y de
+/// los archivos de configuración que escribe también fuskyom en Settings.
+fn initial_params(cli: &Cli) -> (usize, CrtParams) {
+    let style = cli
+        .style
+        .as_deref()
+        .and_then(render::style_index)
+        .or_else(read_style_file)
+        .unwrap_or(0)
+        .min(render::STYLE_NAMES.len() - 1);
+    let mut p = CrtParams::default();
+    p.apply_style(style);
+    if let Some(c) = cli.curvature {
+        p.curvature = c.clamp(0.0, 0.4);
+    } else if let Some(c) = read_curv_file() {
+        p.curvature = c;
+    }
+    if !cli.phosphor.is_empty() {
+        p.set_phosphor(&cli.phosphor);
+    }
+    (style, p)
+}
+
 /// Últimas líneas del log de stderr del hijo fuskyom (lo redirige él mismo).
 fn stderr_log_tail() -> String {
     let p = std::env::temp_dir().join("fuskyom-stderr.log");
@@ -79,6 +134,9 @@ struct Cli {
     wait: f32,
     keys: Option<String>,
     phosphor: String,
+    style: Option<String>,
+    curvature: Option<f32>,
+    fullscreen: bool,
     font_px: usize,
     no_crt: bool,
     bin: String,
@@ -93,7 +151,10 @@ fn parse_cli() -> Cli {
         rows: 34,
         wait: 1.8,
         keys: None,
-        phosphor: "amber".into(),
+        phosphor: String::new(),
+        style: None,
+        curvature: None,
+        fullscreen: false,
         font_px: 18,
         no_crt: false,
         bin: std::env::var("FUSKYOM_BIN").unwrap_or_else(|_| "fuskyom".into()),
@@ -123,6 +184,9 @@ fn parse_cli() -> Cli {
             "--wait" => cli.wait = next(&mut i, &args).parse().unwrap_or(1.8),
             "--keys" => cli.keys = Some(next(&mut i, &args)),
             "--phosphor" => cli.phosphor = next(&mut i, &args),
+            "--style" => cli.style = Some(next(&mut i, &args)),
+            "--curvature" => cli.curvature = next(&mut i, &args).parse().ok(),
+            "--fullscreen" => cli.fullscreen = true,
             "--font-px" => cli.font_px = next(&mut i, &args).parse().unwrap_or(18),
             "--bin" => cli.bin = next(&mut i, &args),
             _ if a.starts_with("--") => {
@@ -190,9 +254,14 @@ fn headless(cli: &Cli) -> Result<()> {
             stderr_log_tail()
         );
     }
-    let mut params = CrtParams::default();
-    params.set_phosphor(&cli.phosphor);
-    params.enabled = !cli.no_crt;
+    let (style_idx, mut params) = initial_params(cli);
+    if cli.no_crt {
+        params.enabled = false;
+    }
+    eprintln!(
+        "estilo CRT: {} · curvatura {:.2}",
+        render::STYLE_NAMES[style_idx], params.curvature
+    );
     let mut rend = TermRenderer::new(cli.font_px);
     let (w, h) = (cli.cols as usize * rend.cw, cli.rows as usize * rend.ch);
     rend.resize(w, h);
@@ -233,6 +302,10 @@ struct CrtApp {
     fps: f32,
     exit: Option<u32>,
     exit_logged: bool,
+    style_idx: usize,
+    last_cfg_poll: Instant,
+    fullscreen: bool,
+    pending_fullscreen: bool,
 }
 
 impl CrtApp {
@@ -243,9 +316,10 @@ impl CrtApp {
         let rows = cli.rows.max(12);
         let sess = PtySession::spawn(&cli.bin, &cli.child_args, cols, rows, 0)
             .expect("no se pudo lanzar el proceso hijo en el PTY");
-        let mut params = CrtParams::default();
-        params.set_phosphor(&cli.phosphor);
-        params.enabled = !cli.no_crt;
+        let (style_idx, mut params) = initial_params(cli);
+        if cli.no_crt {
+            params.enabled = false;
+        }
         let mut style = (*cc.egui_ctx.style()).clone();
         style.text_styles.insert(
             egui::TextStyle::Body,
@@ -271,6 +345,10 @@ impl CrtApp {
             fps: 0.0,
             exit: None,
             exit_logged: false,
+            style_idx,
+            last_cfg_poll: Instant::now(),
+            fullscreen: cli.fullscreen,
+            pending_fullscreen: cli.fullscreen,
         }
     }
 
@@ -317,7 +395,10 @@ impl CrtApp {
                         K::F8 => send = Some(b"\x1b[19~".to_vec()),
                         K::F9 => send = Some(b"\x1b[20~".to_vec()),
                         K::F10 => send = Some(b"\x1b[21~".to_vec()),
-                        K::F11 => send = Some(b"\x1b[23~".to_vec()),
+                        K::F11 => {
+                            self.fullscreen = !self.fullscreen;
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
+                        }
                         K::F12 => send = Some(b"\x1b[24~".to_vec()),
                         _ => {
                             if ctrl {
@@ -367,12 +448,66 @@ impl eframe::App for CrtApp {
             }
         }
         self.handle_input(ctx);
+        if self.pending_fullscreen {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));
+            self.pending_fullscreen = false;
+        }
+        // Sincroniza con los ajustes de fuskyom (Settings -> CRT style/curvature).
+        if self.last_cfg_poll.elapsed() >= Duration::from_millis(450) {
+            self.last_cfg_poll = Instant::now();
+            if let Some(idx) = read_style_file() {
+                if idx != self.style_idx {
+                    self.style_idx = idx;
+                    self.params.apply_style(idx);
+                    write_curv_file(self.params.curvature);
+                    log_line(&format!(
+                        "config: estilo CRT -> {idx} ({})",
+                        render::STYLE_NAMES[idx]
+                    ));
+                }
+            }
+            if let Some(c) = read_curv_file() {
+                if (c - self.params.curvature).abs() > 0.006 {
+                    self.params.curvature = c;
+                    log_line(&format!("config: curvatura CRT -> {:.2}", c));
+                }
+            }
+        }
 
         egui::Window::new("CRT")
             .open(&mut self.show_controls)
             .default_pos([12.0, 12.0])
             .resizable(false)
             .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label("Estilo");
+                    let cur = render::STYLE_NAMES
+                        .get(self.style_idx)
+                        .copied()
+                        .unwrap_or("IBM 3278");
+                    egui::ComboBox::from_id_salt("crt_style")
+                        .selected_text(cur)
+                        .show_ui(ui, |ui| {
+                            for (i, name) in render::STYLE_NAMES.iter().enumerate() {
+                                if ui.selectable_label(self.style_idx == i, *name).clicked() {
+                                    self.style_idx = i;
+                                    self.params.apply_style(i);
+                                    write_style_file(i);
+                                    write_curv_file(self.params.curvature);
+                                    log_line(&format!("ui: estilo CRT -> {i} ({name})"));
+                                }
+                            }
+                        });
+                });
+                let fs_label = if self.fullscreen {
+                    "Salir de pantalla completa (F11)"
+                } else {
+                    "Pantalla completa (F11)"
+                };
+                if ui.button(fs_label).clicked() {
+                    self.fullscreen = !self.fullscreen;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
+                }
                 ui.horizontal(|ui| {
                     ui.label("Fósforo");
                     for name in ["amber", "green", "white", "color"] {
@@ -382,7 +517,12 @@ impl eframe::App for CrtApp {
                     }
                 });
                 ui.checkbox(&mut self.params.enabled, "CRT activado");
-                ui.add(egui::Slider::new(&mut self.params.curvature, 0.0..=0.35).text("curvatura"));
+                if ui
+                    .add(egui::Slider::new(&mut self.params.curvature, 0.0..=0.35).text("curvatura"))
+                    .changed()
+                {
+                    write_curv_file(self.params.curvature);
+                }
                 ui.add(egui::Slider::new(&mut self.params.scanlines, 0.0..=1.0).text("scanlines"));
                 ui.add(egui::Slider::new(&mut self.params.glow, 0.0..=1.5).text("bloom"));
                 ui.add(egui::Slider::new(&mut self.params.chroma, 0.0..=0.006).text("croma"));
