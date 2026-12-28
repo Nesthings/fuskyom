@@ -33,6 +33,15 @@ sliders (curvatura, scanlines, bloom, croma, ruido, parpadeo, viñeta,
 persistencia, tinte, brillo, tamaño de fuente). La ventana se puede redimensionar:
 el PTY se ajusta (TIOCSWINSZ / ConPTY) y fuskyom repinta.
 
+## Atajos y arranque sin consola
+
+- `F10`: mostrar/ocultar el panel CRT (al cerrarlo con la X queda un botón
+  `CRT (F10)`).
+- `F11`: pantalla completa; `--fullscreen` al arrancar.
+- En Windows release el binario es GUI (`windows_subsystem = "windows"`): se
+  puede abrir `fuskyom-crt.exe` directamente sin ventana de consola; el hijo
+  `fuskyom.exe` se busca junto al ejecutable.
+
 ## Estilos (presets)
 
 `--style "IBM 3278|Apple II|Commodore 64|IBM 5151|Macintosh|DEC VT100|Trinitron|Futuristic|Off"`

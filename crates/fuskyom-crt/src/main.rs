@@ -1,3 +1,4 @@
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 //! fuskyom-crt: host CRT para fuskyom (o cualquier TUI).
 //!
 //! Lanza el programa en un PTY (ConPTY en Windows), emula la terminal con vt100
@@ -199,6 +200,24 @@ fn parse_cli() -> Cli {
     cli
 }
 
+/// Si no se indicó --bin ni FUSKYOM_BIN, busca `fuskyom(.exe)` junto a este
+/// ejecutable (para abrir fuskyom-crt.exe directamente, sin terminal).
+fn resolve_bin(bin: &str) -> String {
+    if bin != "fuskyom" {
+        return bin.to_string();
+    }
+    let name = if cfg!(windows) { "fuskyom.exe" } else { "fuskyom" };
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let cand = dir.join(name);
+            if cand.exists() {
+                return cand.to_string_lossy().into_owned();
+            }
+        }
+    }
+    bin.to_string()
+}
+
 fn unescape(s: &str) -> Vec<u8> {
     let mut out = Vec::new();
     let b = s.as_bytes();
@@ -234,7 +253,9 @@ fn headless(cli: &Cli) -> Result<()> {
         "headless: bin={:?} args={:?} cols={} rows={}",
         cli.bin, cli.child_args, cli.cols, cli.rows
     ));
-    let mut sess = PtySession::spawn(&cli.bin, &cli.child_args, cli.cols, cli.rows, 0)?;
+    let bin = resolve_bin(&cli.bin);
+    log_line(&format!("headless: bin resuelto={bin:?}"));
+    let mut sess = PtySession::spawn(&bin, &cli.child_args, cli.cols, cli.rows, 0)?;
     log_line(&format!("headless: pid={:?}", sess.child_pid()));
     std::thread::sleep(Duration::from_secs_f32(cli.wait));
     if let Some(k) = &cli.keys {
@@ -314,7 +335,8 @@ impl CrtApp {
         let mut rend = TermRenderer::new(font_px);
         let cols = cli.cols.max(40);
         let rows = cli.rows.max(12);
-        let sess = PtySession::spawn(&cli.bin, &cli.child_args, cols, rows, 0)
+        let bin = resolve_bin(&cli.bin);
+        let sess = PtySession::spawn(&bin, &cli.child_args, cols, rows, 0)
             .expect("no se pudo lanzar el proceso hijo en el PTY");
         let (style_idx, mut params) = initial_params(cli);
         if cli.no_crt {
@@ -394,7 +416,9 @@ impl CrtApp {
                         K::F7 => send = Some(b"\x1b[18~".to_vec()),
                         K::F8 => send = Some(b"\x1b[19~".to_vec()),
                         K::F9 => send = Some(b"\x1b[20~".to_vec()),
-                        K::F10 => send = Some(b"\x1b[21~".to_vec()),
+                        K::F10 => {
+                            self.show_controls = !self.show_controls;
+                        }
                         K::F11 => {
                             self.fullscreen = !self.fullscreen;
                             ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
@@ -551,6 +575,7 @@ impl eframe::App for CrtApp {
                     ui.label(format!("{}x{}", self.cols, self.rows));
                     ui.label(format!("{:.0} fps", self.fps));
                 });
+                ui.label("F10: ocultar/mostrar este panel · F11: pantalla completa");
             });
 
         egui::CentralPanel::default()
@@ -610,6 +635,17 @@ impl eframe::App for CrtApp {
                     }
                 }
             });
+
+        // Si se cerró el panel CRT, deja un botón para volver a abrirlo (F10).
+        if !self.show_controls {
+            egui::Area::new(egui::Id::new("crt_reopen"))
+                .fixed_pos(egui::pos2(10.0, 10.0))
+                .show(ctx, |ui| {
+                    if ui.button("CRT (F10)").clicked() {
+                        self.show_controls = true;
+                    }
+                });
+        }
 
         // Diagnóstico visible si el hijo muere o no manda nada.
         let total = self.sess.bytes.load(Ordering::Relaxed);

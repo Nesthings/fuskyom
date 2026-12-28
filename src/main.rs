@@ -298,13 +298,29 @@ fn launch_crt_frontend() -> anyhow::Result<()> {
     let mut cmd = Command::new(&front);
     cmd.arg("--bin").arg(&exe).arg("--");
     cmd.args(std::env::args().skip(2));
-    let status = cmd.status().map_err(|e| {
-        anyhow::anyhow!(
-            "no se pudo lanzar {front:?}: {e}. Compila el front-end con `cargo build --release -p fuskyom-crt`."
-        )
-    })?;
-    if !status.success() {
-        std::process::exit(status.code().unwrap_or(1));
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // CREATE_NO_WINDOW: el front-end es GUI; el fuskyom de consola que
+        // lanzó el comando termina enseguida y su ventana de consola se cierra.
+        cmd.creation_flags(0x0800_0000);
+        cmd.spawn().map_err(|e| {
+            anyhow::anyhow!(
+                "no se pudo lanzar {front:?}: {e}. Compila el front-end con `cargo build --release -p fuskyom-crt`."
+            )
+        })?;
+        return Ok(());
     }
-    Ok(())
+    #[cfg(not(windows))]
+    {
+        let status = cmd.status().map_err(|e| {
+            anyhow::anyhow!(
+                "no se pudo lanzar {front:?}: {e}. Compila el front-end con `cargo build --release -p fuskyom-crt`."
+            )
+        })?;
+        if !status.success() {
+            std::process::exit(status.code().unwrap_or(1));
+        }
+        Ok(())
+    }
 }

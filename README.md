@@ -178,7 +178,13 @@ Es código propio (MIT), sin dependencias de Qt ni de cool-retro-term.
   `crt_curvature.txt` y el front-end los aplica en caliente (también se pueden
   cambiar desde el panel flotante **CRT** o con `--style` / `--curvature`).
 - **Pantalla completa**: `F11` o el botón del panel CRT; `--fullscreen` al
-  arrancar.
+  arrancar. **Panel CRT**: `F10` lo oculta/muestra (si lo cierras con la X
+  queda un botón `CRT (F10)` arriba a la izquierda).
+- **Sin terminal en Windows**: `fuskyom-crt.exe` es subsistema GUI en release;
+  ejecútalo directamente (acceso directo o doble clic) y abre la ventana sin
+  consola. Busca `fuskyom.exe` junto a él y, si no pasas carpeta, usa las
+  carpetas configuradas en Settings. `fuskyom.exe --crt` desde PowerShell
+  también desprende la ventana y deja cerrar la consola.
 - Atajos: el panel flotante **CRT** permite cambiar estilo, fósforo y sliders en vivo.
   `--no-crt` desactiva el efecto; `--headless --out x.png` saca una captura.
 - En Windows se utiliza ConPTY; en Linux/macOS, PTY normal. El hijo recibe
