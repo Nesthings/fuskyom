@@ -719,7 +719,10 @@ impl App {
                 )),
                 Err(e) => self.set_status(format!(
                     "{}: {e}",
-                    i18n::t("Could not save config", "No se pudo guardar la configuración")
+                    i18n::t(
+                        "Could not save config",
+                        "No se pudo guardar la configuración"
+                    )
                 )),
             }
         }
@@ -743,7 +746,10 @@ impl App {
             Ok(()) => self.set_status(i18n::t("Directory removed", "Directorio eliminado")),
             Err(e) => self.set_status(format!(
                 "{}: {e}",
-                i18n::t("Could not save config", "No se pudo guardar la configuración")
+                i18n::t(
+                    "Could not save config",
+                    "No se pudo guardar la configuración"
+                )
             )),
         }
 
@@ -860,7 +866,10 @@ impl App {
                 SettingsFocus::Themes => {
                     self.theme_idx = self.theme_selected;
                     let _ = config::save_theme(self.theme_idx);
-                    self.set_status(i18n::t("Theme applied and saved", "Tema aplicado y guardado"));
+                    self.set_status(i18n::t(
+                        "Theme applied and saved",
+                        "Tema aplicado y guardado",
+                    ));
                 }
                 SettingsFocus::Options => {
                     if self.options_selected == 0 {

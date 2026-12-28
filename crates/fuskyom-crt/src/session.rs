@@ -75,8 +75,7 @@ impl PtySession {
                             let total = bytes_bg.fetch_add(n as u64, Ordering::Relaxed) + n as u64;
                             if total == n as u64 {
                                 let sample = &buf[..n.min(400)];
-                                let escaped =
-                                    format!("{:?}", String::from_utf8_lossy(sample));
+                                let escaped = format!("{:?}", String::from_utf8_lossy(sample));
                                 crate::log_line(&format!(
                                     "pty: primeros {} bytes: {}",
                                     sample.len(),

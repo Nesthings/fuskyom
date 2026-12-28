@@ -60,7 +60,11 @@ fn cfg_dir() -> Option<PathBuf> {
 fn read_style_file() -> Option<usize> {
     let path = cfg_dir()?.join("crt_style.txt");
     let v: usize = std::fs::read_to_string(path).ok()?.trim().parse().ok()?;
-    if v < render::STYLE_NAMES.len() { Some(v) } else { None }
+    if v < render::STYLE_NAMES.len() {
+        Some(v)
+    } else {
+        None
+    }
 }
 
 fn write_style_file(idx: usize) {
@@ -214,7 +218,11 @@ fn resolve_bin(bin: &str) -> String {
     if bin != "fuskyom" {
         return bin.to_string();
     }
-    let name = if cfg!(windows) { "fuskyom.exe" } else { "fuskyom" };
+    let name = if cfg!(windows) {
+        "fuskyom.exe"
+    } else {
+        "fuskyom"
+    };
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
             let cand = dir.join(name);
@@ -289,9 +297,17 @@ fn headless(cli: &Cli) -> Result<()> {
     }
     eprintln!(
         "{}: {} · {} {:.2}",
-        if read_language_es() { "Estilo CRT" } else { "CRT style" },
+        if read_language_es() {
+            "Estilo CRT"
+        } else {
+            "CRT style"
+        },
         render::STYLE_NAMES[style_idx],
-        if read_language_es() { "curvatura" } else { "curvature" },
+        if read_language_es() {
+            "curvatura"
+        } else {
+            "curvature"
+        },
         params.curvature
     );
     let mut rend = TermRenderer::new(cli.font_px);
@@ -355,10 +371,9 @@ impl CrtApp {
             params.enabled = false;
         }
         let mut style = (*cc.egui_ctx.style()).clone();
-        style.text_styles.insert(
-            egui::TextStyle::Body,
-            egui::FontId::proportional(13.0),
-        );
+        style
+            .text_styles
+            .insert(egui::TextStyle::Body, egui::FontId::proportional(13.0));
         cc.egui_ctx.set_style(style);
         let w = cols as usize * rend.cw;
         let h = rows as usize * rend.ch;
@@ -434,7 +449,9 @@ impl CrtApp {
                         }
                         K::F11 => {
                             self.fullscreen = !self.fullscreen;
-                            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(
+                                self.fullscreen,
+                            ));
                         }
                         K::F12 => send = Some(b"\x1b[24~".to_vec()),
                         _ => {
@@ -461,11 +478,31 @@ impl CrtApp {
 fn key_char(k: egui::Key) -> Option<char> {
     use egui::Key as K;
     Some(match k {
-        K::A => 'a', K::B => 'b', K::C => 'c', K::D => 'd', K::E => 'e',
-        K::F => 'f', K::G => 'g', K::H => 'h', K::I => 'i', K::J => 'j',
-        K::K => 'k', K::L => 'l', K::M => 'm', K::N => 'n', K::O => 'o',
-        K::P => 'p', K::Q => 'q', K::R => 'r', K::S => 's', K::T => 't',
-        K::U => 'u', K::V => 'v', K::W => 'w', K::X => 'x', K::Y => 'y',
+        K::A => 'a',
+        K::B => 'b',
+        K::C => 'c',
+        K::D => 'd',
+        K::E => 'e',
+        K::F => 'f',
+        K::G => 'g',
+        K::H => 'h',
+        K::I => 'i',
+        K::J => 'j',
+        K::K => 'k',
+        K::L => 'l',
+        K::M => 'm',
+        K::N => 'n',
+        K::O => 'o',
+        K::P => 'p',
+        K::Q => 'q',
+        K::R => 'r',
+        K::S => 's',
+        K::T => 't',
+        K::U => 'u',
+        K::V => 'v',
+        K::W => 'w',
+        K::X => 'x',
+        K::Y => 'y',
         K::Z => 'z',
         _ => return None,
     })
@@ -512,7 +549,10 @@ impl eframe::App for CrtApp {
             let es = read_language_es();
             if es != self.lang_es {
                 self.lang_es = es;
-                log_line(&format!("config: language -> {}", if es { "es" } else { "en" }));
+                log_line(&format!(
+                    "config: language -> {}",
+                    if es { "es" } else { "en" }
+                ));
             }
         }
         let es = self.lang_es;
@@ -562,24 +602,51 @@ impl eframe::App for CrtApp {
                 });
                 ui.checkbox(&mut self.params.enabled, tr("CRT enabled", "CRT activado"));
                 if ui
-                    .add(egui::Slider::new(&mut self.params.curvature, 0.0..=0.35).text(tr("curvature", "curvatura")))
+                    .add(
+                        egui::Slider::new(&mut self.params.curvature, 0.0..=0.35)
+                            .text(tr("curvature", "curvatura")),
+                    )
                     .changed()
                 {
                     write_curv_file(self.params.curvature);
                 }
                 ui.add(egui::Slider::new(&mut self.params.scanlines, 0.0..=1.0).text("scanlines"));
                 ui.add(egui::Slider::new(&mut self.params.glow, 0.0..=1.5).text("bloom"));
-                ui.add(egui::Slider::new(&mut self.params.chroma, 0.0..=0.006).text(tr("chroma", "croma")));
-                ui.add(egui::Slider::new(&mut self.params.noise, 0.0..=0.2).text(tr("noise", "ruido")));
-                ui.add(egui::Slider::new(&mut self.params.flicker, 0.0..=0.1).text(tr("flicker", "parpadeo")));
-                ui.add(egui::Slider::new(&mut self.params.vignette, 0.0..=0.8).text(tr("vignette", "viñeta")));
-                ui.add(egui::Slider::new(&mut self.params.persistence, 0.0..=0.92).text(tr("phosphor", "fósforo")));
-                ui.add(egui::Slider::new(&mut self.params.tint_strength, 0.0..=1.0).text(tr("tint", "tinte")));
-                ui.add(egui::Slider::new(&mut self.params.brightness, 0.5..=2.0).text(tr("brightness", "brillo")));
+                ui.add(
+                    egui::Slider::new(&mut self.params.chroma, 0.0..=0.006)
+                        .text(tr("chroma", "croma")),
+                );
+                ui.add(
+                    egui::Slider::new(&mut self.params.noise, 0.0..=0.2).text(tr("noise", "ruido")),
+                );
+                ui.add(
+                    egui::Slider::new(&mut self.params.flicker, 0.0..=0.1)
+                        .text(tr("flicker", "parpadeo")),
+                );
+                ui.add(
+                    egui::Slider::new(&mut self.params.vignette, 0.0..=0.8)
+                        .text(tr("vignette", "viñeta")),
+                );
+                ui.add(
+                    egui::Slider::new(&mut self.params.persistence, 0.0..=0.92)
+                        .text(tr("phosphor", "fósforo")),
+                );
+                ui.add(
+                    egui::Slider::new(&mut self.params.tint_strength, 0.0..=1.0)
+                        .text(tr("tint", "tinte")),
+                );
+                ui.add(
+                    egui::Slider::new(&mut self.params.brightness, 0.5..=2.0)
+                        .text(tr("brightness", "brillo")),
+                );
                 let mut fpx = self.font_px as f32;
                 let before = self.font_px;
                 if ui
-                    .add(egui::Slider::new(&mut fpx, 12.0..=28.0).step_by(1.0).text(tr("font", "fuente")))
+                    .add(
+                        egui::Slider::new(&mut fpx, 12.0..=28.0)
+                            .step_by(1.0)
+                            .text(tr("font", "fuente")),
+                    )
                     .changed()
                 {
                     self.font_px = fpx as usize;
@@ -638,21 +705,15 @@ impl eframe::App for CrtApp {
                     match &mut self.tex {
                         Some(t) => t.set(img, egui::TextureOptions::LINEAR),
                         None => {
-                            self.tex = Some(ctx.load_texture(
-                                "crt",
-                                img,
-                                egui::TextureOptions::LINEAR,
-                            ));
+                            self.tex =
+                                Some(ctx.load_texture("crt", img, egui::TextureOptions::LINEAR));
                         }
                     }
                     if let Some(t) = &self.tex {
                         ui.painter().image(
                             t.id(),
                             rect,
-                            egui::Rect::from_min_max(
-                                egui::pos2(0.0, 0.0),
-                                egui::pos2(1.0, 1.0),
-                            ),
+                            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
                             egui::Color32::WHITE,
                         );
                     }
@@ -679,39 +740,42 @@ impl eframe::App for CrtApp {
                 log_line(&stderr_log_tail());
             }
             egui::Window::new(tr("Process problem", "Problema con el proceso"))
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .collapsible(false)
-            .resizable(true)
-            .show(ctx, |ui| {
-                if let Some(code) = self.exit {
-                    ui.label(if es {
-                        format!("fuskyom terminó con código {code}.")
+                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                .collapsible(false)
+                .resizable(true)
+                .show(ctx, |ui| {
+                    if let Some(code) = self.exit {
+                        ui.label(if es {
+                            format!("fuskyom terminó con código {code}.")
+                        } else {
+                            format!("fuskyom exited with code {code}.")
+                        });
                     } else {
-                        format!("fuskyom exited with code {code}.")
-                    });
-                } else {
-                    ui.label(tr(
-                        "The process has not sent output to the PTY.",
-                        "El proceso no ha enviado salida al PTY.",
-                    ));
-                }
-                ui.label(format!(
-                    "{} {total} · eof: {}",
-                    tr("bytes received:", "bytes recibidos:"),
-                    self.sess.eof.load(Ordering::Relaxed)
-                ));
-                if let Ok(fb) = self.sess.first_bytes.lock() {
-                    if !fb.is_empty() {
-                        ui.label(format!(
-                            "{} {:?}",
-                            tr("first bytes:", "primeros bytes:"),
-                            String::from_utf8_lossy(&fb).chars().take(200).collect::<String>()
+                        ui.label(tr(
+                            "The process has not sent output to the PTY.",
+                            "El proceso no ha enviado salida al PTY.",
                         ));
                     }
-                }
-                ui.label(format!("log: {}", log_path().display()));
-                ui.monospace(stderr_log_tail());
-            });
+                    ui.label(format!(
+                        "{} {total} · eof: {}",
+                        tr("bytes received:", "bytes recibidos:"),
+                        self.sess.eof.load(Ordering::Relaxed)
+                    ));
+                    if let Ok(fb) = self.sess.first_bytes.lock() {
+                        if !fb.is_empty() {
+                            ui.label(format!(
+                                "{} {:?}",
+                                tr("first bytes:", "primeros bytes:"),
+                                String::from_utf8_lossy(&fb)
+                                    .chars()
+                                    .take(200)
+                                    .collect::<String>()
+                            ));
+                        }
+                    }
+                    ui.label(format!("log: {}", log_path().display()));
+                    ui.monospace(stderr_log_tail());
+                });
         }
 
         self.frames += 1;
@@ -720,7 +784,13 @@ impl eframe::App for CrtApp {
             self.fps = self.frames as f32 / dt;
             if std::env::var("FUSKYOM_CRT_FPS").is_ok() {
                 let (w, h) = (self.rend.w, self.rend.h);
-                eprintln!("fps={:.1} {}x{} t={:.2}", self.fps, w, h, self.t0.elapsed().as_secs_f32());
+                eprintln!(
+                    "fps={:.1} {}x{} t={:.2}",
+                    self.fps,
+                    w,
+                    h,
+                    self.t0.elapsed().as_secs_f32()
+                );
             }
             self.frames = 0;
             self.fps_t = Instant::now();

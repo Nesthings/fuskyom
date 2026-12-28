@@ -598,12 +598,20 @@ fn draw_tab_bar(frame: &mut Frame, area: Rect, app: &App) {
                 .split(area);
             let left = Line::from(vec![
                 make(
-                    if i18n::es() { "[1] Navegador" } else { "[1] Browser" },
+                    if i18n::es() {
+                        "[1] Navegador"
+                    } else {
+                        "[1] Browser"
+                    },
                     app.view == View::Browser,
                 ),
                 Span::raw(" "),
                 make(
-                    if i18n::es() { "[2] Reproduciendo" } else { "[2] Now Playing" },
+                    if i18n::es() {
+                        "[2] Reproduciendo"
+                    } else {
+                        "[2] Now Playing"
+                    },
                     app.view == View::NowPlaying,
                 ),
             ]);
@@ -616,7 +624,11 @@ fn draw_tab_bar(frame: &mut Frame, area: Rect, app: &App) {
             )]);
             frame.render_widget(Paragraph::new(center).alignment(Alignment::Center), tabs[1]);
             let right = Line::from(vec![make(
-                if i18n::es() { "[9] Ajustes" } else { "[9] Settings" },
+                if i18n::es() {
+                    "[9] Ajustes"
+                } else {
+                    "[9] Settings"
+                },
                 app.view == View::Settings,
             )]);
             frame.render_widget(Paragraph::new(right).alignment(Alignment::Right), tabs[2]);
@@ -946,7 +958,10 @@ fn draw_search_box(frame: &mut Frame, area: Rect, app: &App) {
             .border_type(BorderType::Rounded)
             .border_style(Style::default().fg(theme.primary))
             .title(Span::styled(
-                i18n::t(" Search (Esc or / to exit) ", " Buscar (Esc o / para salir) "),
+                i18n::t(
+                    " Search (Esc or / to exit) ",
+                    " Buscar (Esc o / para salir) ",
+                ),
                 Style::default().fg(theme.primary),
             )),
     );
@@ -1763,21 +1778,66 @@ fn draw_status_line(frame: &mut Frame, area: Rect, app: &App) {
 fn draw_help_overlay(frame: &mut Frame, area: Rect, app: &App) {
     let theme = theme_of(app);
     let rows: [(&str, &str); 15] = [
-        ("j / k · ↑ / ↓", i18n::t("Move selection / queue cursor", "Mover selección / cursor de la cola")),
-        ("Enter", i18n::t("Open folder / play track or queue item", "Abrir carpeta / reproducir pista o cola")),
-        ("← / Backspace · h", i18n::t("Go up a directory", "Subir un directorio")),
-        ("→ · l", i18n::t("Open folder / play track", "Abrir carpeta / reproducir pista")),
+        (
+            "j / k · ↑ / ↓",
+            i18n::t(
+                "Move selection / queue cursor",
+                "Mover selección / cursor de la cola",
+            ),
+        ),
+        (
+            "Enter",
+            i18n::t(
+                "Open folder / play track or queue item",
+                "Abrir carpeta / reproducir pista o cola",
+            ),
+        ),
+        (
+            "← / Backspace · h",
+            i18n::t("Go up a directory", "Subir un directorio"),
+        ),
+        (
+            "→ · l",
+            i18n::t(
+                "Open folder / play track",
+                "Abrir carpeta / reproducir pista",
+            ),
+        ),
         ("/", i18n::t("Filter by name", "Filtrar por nombre")),
         ("Space", i18n::t("Pause / resume", "Pausa / reanudar")),
         ("s", i18n::t("Stop", "Detener")),
-        ("n / p", i18n::t("Next / previous track", "Pista siguiente / anterior")),
-        ("+ / -", i18n::t("Volume up / down", "Subir / bajar volumen")),
-        (", / .", i18n::t("Seek -5s / +5s", "Retroceder -5s / avanzar +5s")),
-        ("d", i18n::t("Cycle random (off / album / global)", "Alternar aleatorio (no / álbum / global)")),
+        (
+            "n / p",
+            i18n::t("Next / previous track", "Pista siguiente / anterior"),
+        ),
+        (
+            "+ / -",
+            i18n::t("Volume up / down", "Subir / bajar volumen"),
+        ),
+        (
+            ", / .",
+            i18n::t("Seek -5s / +5s", "Retroceder -5s / avanzar +5s"),
+        ),
+        (
+            "d",
+            i18n::t(
+                "Cycle random (off / album / global)",
+                "Alternar aleatorio (no / álbum / global)",
+            ),
+        ),
         ("r", i18n::t("Toggle repeat", "Alternar repetición")),
-        ("1 / 2 / 9 · Tab", i18n::t("Browser / Now Playing / Settings", "Navegador / Reproduciendo / Ajustes")),
+        (
+            "1 / 2 / 9 · Tab",
+            i18n::t(
+                "Browser / Now Playing / Settings",
+                "Navegador / Reproduciendo / Ajustes",
+            ),
+        ),
         ("q · Ctrl+C", i18n::t("Quit", "Salir")),
-        ("?", i18n::t("Toggle this help", "Mostrar/ocultar esta ayuda")),
+        (
+            "?",
+            i18n::t("Toggle this help", "Mostrar/ocultar esta ayuda"),
+        ),
     ];
 
     let key_w = rows.iter().map(|(k, _)| width_of(k)).max().unwrap_or(0);
@@ -1828,7 +1888,10 @@ fn draw_help_overlay(frame: &mut Frame, area: Rect, app: &App) {
     if inner.height as usize > max_rows {
         lines.push(Line::from(""));
         lines.push(Line::from(Span::styled(
-            i18n::t("Press any key to close", "Pulsa cualquier tecla para cerrar"),
+            i18n::t(
+                "Press any key to close",
+                "Pulsa cualquier tecla para cerrar",
+            ),
             Style::default().fg(theme.dim),
         )));
     }

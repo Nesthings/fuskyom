@@ -234,11 +234,11 @@ pub struct TermRenderer {
     cache: HashMap<(char, bool), Glyph>,
     pub w: usize,
     pub h: usize,
-    frame: Vec<u8>,   // RGB
+    frame: Vec<u8>, // RGB
     glow_small: Vec<f32>,
     gw: usize,
     gh: usize,
-    prev: Vec<f32>,   // persistencia fósforo (RGB float)
+    prev: Vec<f32>, // persistencia fósforo (RGB float)
     persist_size: (usize, usize),
 }
 
@@ -262,10 +262,22 @@ fn color_from_vt(c: VColor, default: [u8; 3]) -> [u8; 3] {
         VColor::Idx(i) => {
             let i = i as usize;
             const BASE16: [[u8; 3]; 16] = [
-                [0, 0, 0], [205, 49, 49], [13, 188, 121], [229, 229, 16],
-                [36, 114, 200], [188, 63, 188], [17, 168, 205], [229, 229, 229],
-                [102, 102, 102], [241, 76, 76], [35, 209, 139], [245, 245, 67],
-                [59, 142, 234], [214, 112, 214], [41, 184, 219], [255, 255, 255],
+                [0, 0, 0],
+                [205, 49, 49],
+                [13, 188, 121],
+                [229, 229, 16],
+                [36, 114, 200],
+                [188, 63, 188],
+                [17, 168, 205],
+                [229, 229, 229],
+                [102, 102, 102],
+                [241, 76, 76],
+                [35, 209, 139],
+                [245, 245, 67],
+                [59, 142, 234],
+                [214, 112, 214],
+                [41, 184, 219],
+                [255, 255, 255],
             ];
             if i < 16 {
                 BASE16[i]
@@ -285,7 +297,8 @@ impl TermRenderer {
     pub fn new(px: usize) -> Self {
         let font_reg = Font::from_bytes(FONT_REG, FontSettings::default()).expect("font");
         let font_bold = Font::from_bytes(FONT_BOLD, FontSettings::default()).expect("font bold");
-        let font_fallback = Font::from_bytes(FONT_FALLBACK, FontSettings::default()).expect("font fallback");
+        let font_fallback =
+            Font::from_bytes(FONT_FALLBACK, FontSettings::default()).expect("font fallback");
         let m = font_reg.metrics('M', px as f32);
         let cw = (m.advance_width.round() as usize).max(4);
         let lm = font_reg
@@ -370,7 +383,9 @@ impl TermRenderer {
 
         for row in 0..rows.min(scr.size().0) {
             for col in 0..cols.min(scr.size().1) {
-                let Some(cell) = scr.cell(row, col) else { continue };
+                let Some(cell) = scr.cell(row, col) else {
+                    continue;
+                };
                 let mut fg = color_from_vt(cell.fgcolor(), fg_default);
                 let mut bg = color_from_vt(cell.bgcolor(), bg_default);
                 if cell.inverse() {
@@ -418,7 +433,8 @@ impl TermRenderer {
                     }
                     let gx = x0 + i as i32 * cw;
                     // baseline dentro de la celda
-                    let baseline = y0 as f32 + self.ascent + (ch_px as f32 - self.ascent * 1.0 - 2.0) * 0.0;
+                    let baseline =
+                        y0 as f32 + self.ascent + (ch_px as f32 - self.ascent * 1.0 - 2.0) * 0.0;
                     let (_gw, _gh, xmin, ymin, gbmp) = {
                         let g = self.glyph(ch, bold);
                         (g.w, g.h, g.xmin, g.ymin, g.bmp.clone())
@@ -445,9 +461,15 @@ impl TermRenderer {
                             }
                             let idx = dst_base + x as usize * 3;
                             let inv = 255 - a as u32;
-                            self.frame[idx] = ((fg[0] as u32 * a as u32 + self.frame[idx] as u32 * inv) / 255) as u8;
-                            self.frame[idx + 1] = ((fg[1] as u32 * a as u32 + self.frame[idx + 1] as u32 * inv) / 255) as u8;
-                            self.frame[idx + 2] = ((fg[2] as u32 * a as u32 + self.frame[idx + 2] as u32 * inv) / 255) as u8;
+                            self.frame[idx] = ((fg[0] as u32 * a as u32
+                                + self.frame[idx] as u32 * inv)
+                                / 255) as u8;
+                            self.frame[idx + 1] = ((fg[1] as u32 * a as u32
+                                + self.frame[idx + 1] as u32 * inv)
+                                / 255) as u8;
+                            self.frame[idx + 2] = ((fg[2] as u32 * a as u32
+                                + self.frame[idx + 2] as u32 * inv)
+                                / 255) as u8;
                         }
                     }
                 }
@@ -674,9 +696,23 @@ impl TermRenderer {
                             {
                                 let dx = sx - cxp;
                                 let dy = sy - cyp;
-                                let r = Self::sample(frame, w, h, cxp + dx * (1.0 + ca), cyp + dy * (1.0 + ca), 0);
+                                let r = Self::sample(
+                                    frame,
+                                    w,
+                                    h,
+                                    cxp + dx * (1.0 + ca),
+                                    cyp + dy * (1.0 + ca),
+                                    0,
+                                );
                                 let g = Self::sample(frame, w, h, sx, sy, 1);
-                                let b = Self::sample(frame, w, h, cxp + dx * (1.0 - ca), cyp + dy * (1.0 - ca), 2);
+                                let b = Self::sample(
+                                    frame,
+                                    w,
+                                    h,
+                                    cxp + dx * (1.0 - ca),
+                                    cyp + dy * (1.0 - ca),
+                                    2,
+                                );
                                 cr = r / 255.0;
                                 cg = g / 255.0;
                                 cb = b / 255.0;

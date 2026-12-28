@@ -23,5 +23,9 @@ pub fn es() -> bool {
 
 /// Elige el texto según el idioma activo.
 pub fn t<'a>(en: &'a str, es: &'a str) -> &'a str {
-    if self::es() { es } else { en }
+    if self::es() {
+        es
+    } else {
+        en
+    }
 }
