@@ -1,5 +1,9 @@
 # fuskyom-crt (prototipo)
 
+Está integrado en el repo como `crates/fuskyom-crt` (workspace). Tras
+`cargo build --release --workspace`, `fuskyom --crt [carpeta_de_musica]` abre
+la ventana CRT; `fuskyom-crt` también se puede usar suelto con cualquier TUI.
+
 Host con efecto **CRT** para fuskyom (sirve para cualquier TUI). Lanza fuskyom
 dentro de un PTY, emula la terminal con `vt100` y dibuja el resultado en una
 ventana propia (eframe/egui) con un postproceso estilo *cool-retro-term*:
@@ -55,3 +59,10 @@ reemplazar el rasterizado de glifos por un atlas en GPU; la interfaz de
 - El cursor se dibuja invirtiendo la celda (bloque).
 - Rendimiento del CRT en CPU: ~1.1 MP por frame a 30 fps; puede bajar FPS en
   equipos lentos (bajar `--font-px` reduce la resolución lógica).
+
+## Rendimiento medido (equipo de desarrollo, CPU)
+
+- 671×693 px: `apply_crt` ~33–40 ms/frame (~25 fps de CPU, multihilo ≤8).
+- 1232×714 px: ~200 ms/frame en headless (~5 fps, aceptable para capturas).
+- En un escritorio real los sliders permiten bajar `bloom`/resolución; el
+  siguiente paso (wgpu/WGSL) lo saca de CPU.
