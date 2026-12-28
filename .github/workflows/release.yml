@@ -34,7 +34,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libasound2-dev pkg-config
+          sudo apt-get install -y libasound2-dev pkg-config libxkbcommon-dev libwayland-dev libgl1-mesa-dev
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
@@ -44,8 +44,8 @@ jobs:
       - name: Cache cargo registry & build
         uses: Swatinem/rust-cache@v2
 
-      - name: Build release binary
-        run: cargo build --release --target ${{ matrix.target }}
+      - name: Build release binaries (TUI + CRT front-end)
+        run: cargo build --release --workspace --target ${{ matrix.target }}
 
       - name: Package
         shell: bash
@@ -54,6 +54,7 @@ jobs:
           staging="${{ matrix.asset_name }}"
           mkdir -p "$staging"
           cp "target/${{ matrix.target }}/release/${BIN_NAME}${{ matrix.exe_suffix }}" "$staging/"
+          cp "target/${{ matrix.target }}/release/fuskyom-crt${{ matrix.exe_suffix }}" "$staging/"
           cp README.md LICENSE "$staging/"
           
           if [[ "${{ runner.os }}" == "Windows" ]]; then

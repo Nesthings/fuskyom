@@ -239,8 +239,8 @@ chromatic aberration, noise, flicker and vignette. It is original MIT code
 ## Install on Linux without compiling (latest Release binary)
 
 Every time a `vX.Y.Z` tag is published, GitHub Actions builds ready-to-run
-binaries for Linux and macOS and uploads them to the repo's **Releases**
-section.
+binaries for Linux, macOS and Windows (both `fuskyom` and the CRT front-end
+`fuskyom-crt`) and uploads them to the repo's **Releases** section.
 
 ```bash
 # Linux x86_64
