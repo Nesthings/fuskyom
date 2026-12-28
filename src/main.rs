@@ -17,6 +17,11 @@ use crossterm::event::{self, Event, KeyCode};
 use app::App;
 
 fn main() -> anyhow::Result<()> {
+    // `fuskyom --crt`: arranca el front-end gráfico con efecto CRT
+    // (crates/fuskyom-crt), que lanza este mismo binario dentro de un PTY.
+    if std::env::args().nth(1).as_deref() == Some("--crt") {
+        return launch_crt_frontend();
+    }
     if let Err(msg) = acquire_single_instance() {
         eprintln!("fuskyom: {msg}");
         eprintln!("Close the other instance or set FUSKYOM_ALLOW_MULTI=1 to override.");
@@ -272,4 +277,34 @@ fn run_app(
             return Ok(());
         }
     }
+}
+
+/// Lanza `fuskyom-crt` (front-end CRT) pasándole este binario y los argumentos
+/// del usuario. Se busca un `fuskyom-crt(.exe)` junto a este ejecutable; si no
+/// está, se intenta resolver por PATH.
+fn launch_crt_frontend() -> anyhow::Result<()> {
+    use std::process::Command;
+    let exe = std::env::current_exe()?;
+    let name = if cfg!(windows) {
+        "fuskyom-crt.exe"
+    } else {
+        "fuskyom-crt"
+    };
+    let front = exe
+        .parent()
+        .map(|d| d.join(name))
+        .filter(|p| p.exists())
+        .unwrap_or_else(|| std::path::PathBuf::from(name));
+    let mut cmd = Command::new(&front);
+    cmd.arg("--bin").arg(&exe).arg("--");
+    cmd.args(std::env::args().skip(2));
+    let status = cmd.status().map_err(|e| {
+        anyhow::anyhow!(
+            "no se pudo lanzar {front:?}: {e}. Compila el front-end con `cargo build --release -p fuskyom-crt`."
+        )
+    })?;
+    if !status.success() {
+        std::process::exit(status.code().unwrap_or(1));
+    }
+    Ok(())
 }

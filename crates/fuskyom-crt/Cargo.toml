@@ -1,0 +1,13 @@
+[package]
+name = "fuskyom-crt"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+eframe = { version = "0.32", default-features = false, features = ["glow", "x11", "wayland", "default_fonts"] }
+egui = "0.32"
+vt100 = "0.15"
+portable-pty = "0.9"
+fontdue = "0.9"
+anyhow = "1"
+image = { version = "0.25", default-features = false, features = ["png"] }

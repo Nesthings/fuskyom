@@ -1,0 +1,428 @@
+//! fuskyom-crt: host CRT para fuskyom (o cualquier TUI).
+//!
+//! Lanza el programa en un PTY (ConPTY en Windows), emula la terminal con vt100
+//! y dibuja el resultado en una ventana con un postproceso CRT (curvatura,
+//! scanlines, bloom/fósforo, aberración cromática, ruido, viñeta, persistencia).
+//!
+//! Uso:
+//!   fuskyom-crt [opciones] [--] [args para fuskyom]
+//! Opciones:
+//!   --headless            renderiza un PNG y sale (sin ventana)
+//!   --out RUTA            salida del PNG en headless (def: /tmp/fuskyom-crt.png)
+//!   --cols N --rows N     tamaño terminal en headless (def: 112x34)
+//!   --wait SEGS           espera antes de capturar en headless (def: 1.8)
+//!   --keys TEXTO          teclas a enviar antes de capturar (soporta \r \t \x1b)
+//!   --phosphor amber|green|white|color
+//!   --font-px N           tamaño de fuente (def: 18)
+//!   --no-crt              desactiva el efecto CRT
+//!   --bin RUTA            binario a lanzar (def: $FUSKYOM_BIN o "fuskyom")
+
+mod render;
+mod session;
+
+use anyhow::Result;
+use eframe::egui;
+use render::{CrtParams, TermRenderer};
+use session::PtySession;
+use std::time::{Duration, Instant};
+
+struct Cli {
+    headless: bool,
+    out: String,
+    cols: u16,
+    rows: u16,
+    wait: f32,
+    keys: Option<String>,
+    phosphor: String,
+    font_px: usize,
+    no_crt: bool,
+    bin: String,
+    child_args: Vec<String>,
+}
+
+fn parse_cli() -> Cli {
+    let mut cli = Cli {
+        headless: false,
+        out: "/tmp/fuskyom-crt.png".into(),
+        cols: 112,
+        rows: 34,
+        wait: 1.8,
+        keys: None,
+        phosphor: "amber".into(),
+        font_px: 18,
+        no_crt: false,
+        bin: std::env::var("FUSKYOM_BIN").unwrap_or_else(|_| "fuskyom".into()),
+        child_args: Vec::new(),
+    };
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut i = 0;
+    let mut after_dd = false;
+    while i < args.len() {
+        let a = &args[i];
+        if after_dd {
+            cli.child_args.push(a.clone());
+            i += 1;
+            continue;
+        }
+        let next = |i: &mut usize, args: &Vec<String>| -> String {
+            *i += 1;
+            args.get(*i).cloned().unwrap_or_default()
+        };
+        match a.as_str() {
+            "--" => after_dd = true,
+            "--headless" => cli.headless = true,
+            "--no-crt" => cli.no_crt = true,
+            "--out" => cli.out = next(&mut i, &args),
+            "--cols" => cli.cols = next(&mut i, &args).parse().unwrap_or(112),
+            "--rows" => cli.rows = next(&mut i, &args).parse().unwrap_or(34),
+            "--wait" => cli.wait = next(&mut i, &args).parse().unwrap_or(1.8),
+            "--keys" => cli.keys = Some(next(&mut i, &args)),
+            "--phosphor" => cli.phosphor = next(&mut i, &args),
+            "--font-px" => cli.font_px = next(&mut i, &args).parse().unwrap_or(18),
+            "--bin" => cli.bin = next(&mut i, &args),
+            _ if a.starts_with("--") => {
+                eprintln!("opción desconocida: {a}");
+            }
+            _ => cli.child_args.push(a.clone()),
+        }
+        i += 1;
+    }
+    cli
+}
+
+fn unescape(s: &str) -> Vec<u8> {
+    let mut out = Vec::new();
+    let b = s.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'\\' && i + 1 < b.len() {
+            match b[i + 1] {
+                b'r' => out.push(b'\r'),
+                b'n' => out.push(b'\n'),
+                b't' => out.push(b'\t'),
+                b'e' | b'E' => out.push(0x1b),
+                b'x' if i + 4 <= b.len() => {
+                    if let Ok(v) = u8::from_str_radix(&s[i + 2..i + 4], 16) {
+                        out.push(v);
+                        i += 4;
+                        continue;
+                    }
+                    out.push(b'x');
+                }
+                c => out.push(c),
+            }
+            i += 2;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    out
+}
+
+fn headless(cli: &Cli) -> Result<()> {
+    let mut sess = PtySession::spawn(&cli.bin, &cli.child_args, cli.cols, cli.rows, 0)?;
+    std::thread::sleep(Duration::from_secs_f32(cli.wait));
+    if let Some(k) = &cli.keys {
+        sess.write(&unescape(k));
+        std::thread::sleep(Duration::from_secs_f32(1.2));
+    }
+    let mut params = CrtParams::default();
+    params.set_phosphor(&cli.phosphor);
+    params.enabled = !cli.no_crt;
+    let mut rend = TermRenderer::new(cli.font_px);
+    let (w, h) = (cli.cols as usize * rend.cw, cli.rows as usize * rend.ch);
+    rend.resize(w, h);
+    {
+        let p = sess.parser.lock().unwrap();
+        rend.render_screen(p.screen(), cli.cols, cli.rows);
+    }
+    let mut rgba = Vec::new();
+    rend.apply_crt(&params, 1.0, &mut rgba);
+    image::save_buffer(
+        &cli.out,
+        &rgba,
+        w as u32,
+        h as u32,
+        image::ExtendedColorType::Rgba8,
+    )?;
+    println!("{}x{} -> {} ({} bytes)", w, h, cli.out, rgba.len());
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// GUI (eframe/egui)
+// ---------------------------------------------------------------------------
+
+struct CrtApp {
+    sess: PtySession,
+    rend: TermRenderer,
+    params: CrtParams,
+    tex: Option<egui::TextureHandle>,
+    rgba: Vec<u8>,
+    t0: Instant,
+    cols: u16,
+    rows: u16,
+    font_px: usize,
+    show_controls: bool,
+    fps_t: Instant,
+    frames: u32,
+    fps: f32,
+}
+
+impl CrtApp {
+    fn new(cc: &eframe::CreationContext<'_>, cli: &Cli) -> Self {
+        let font_px = cli.font_px;
+        let mut rend = TermRenderer::new(font_px);
+        let cols = cli.cols.max(40);
+        let rows = cli.rows.max(12);
+        let sess = PtySession::spawn(&cli.bin, &cli.child_args, cols, rows, 0)
+            .expect("no se pudo lanzar el proceso hijo en el PTY");
+        let mut params = CrtParams::default();
+        params.set_phosphor(&cli.phosphor);
+        params.enabled = !cli.no_crt;
+        let mut style = (*cc.egui_ctx.style()).clone();
+        style.text_styles.insert(
+            egui::TextStyle::Body,
+            egui::FontId::proportional(13.0),
+        );
+        cc.egui_ctx.set_style(style);
+        let w = cols as usize * rend.cw;
+        let h = rows as usize * rend.ch;
+        rend.resize(w, h);
+        Self {
+            sess,
+            rend,
+            params,
+            tex: None,
+            rgba: Vec::new(),
+            t0: Instant::now(),
+            cols,
+            rows,
+            font_px,
+            show_controls: true,
+            fps_t: Instant::now(),
+            frames: 0,
+            fps: 0.0,
+        }
+    }
+
+    fn handle_input(&mut self, ctx: &egui::Context) {
+        let events = ctx.input(|i| i.events.clone());
+        for ev in events {
+            match ev {
+                egui::Event::Text(t) => {
+                    if t.chars().any(|c| !c.is_control()) {
+                        self.sess.write(t.as_bytes());
+                    }
+                }
+                egui::Event::Key {
+                    key,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } => {
+                    use egui::Key as K;
+                    let ctrl = modifiers.ctrl || modifiers.command;
+                    let mut send: Option<Vec<u8>> = None;
+                    match key {
+                        K::Enter => send = Some(b"\r".to_vec()),
+                        K::Backspace => send = Some(b"\x7f".to_vec()),
+                        K::Tab => send = Some(b"\t".to_vec()),
+                        K::Escape => send = Some(b"\x1b".to_vec()),
+                        K::ArrowUp => send = Some(b"\x1b[A".to_vec()),
+                        K::ArrowDown => send = Some(b"\x1b[B".to_vec()),
+                        K::ArrowRight => send = Some(b"\x1b[C".to_vec()),
+                        K::ArrowLeft => send = Some(b"\x1b[D".to_vec()),
+                        K::Home => send = Some(b"\x1b[H".to_vec()),
+                        K::End => send = Some(b"\x1b[F".to_vec()),
+                        K::PageUp => send = Some(b"\x1b[5~".to_vec()),
+                        K::PageDown => send = Some(b"\x1b[6~".to_vec()),
+                        K::Insert => send = Some(b"\x1b[2~".to_vec()),
+                        K::Delete => send = Some(b"\x1b[3~".to_vec()),
+                        K::F1 => send = Some(b"\x1bOP".to_vec()),
+                        K::F2 => send = Some(b"\x1bOQ".to_vec()),
+                        K::F3 => send = Some(b"\x1bOR".to_vec()),
+                        K::F4 => send = Some(b"\x1bOS".to_vec()),
+                        K::F5 => send = Some(b"\x1b[15~".to_vec()),
+                        K::F6 => send = Some(b"\x1b[17~".to_vec()),
+                        K::F7 => send = Some(b"\x1b[18~".to_vec()),
+                        K::F8 => send = Some(b"\x1b[19~".to_vec()),
+                        K::F9 => send = Some(b"\x1b[20~".to_vec()),
+                        K::F10 => send = Some(b"\x1b[21~".to_vec()),
+                        K::F11 => send = Some(b"\x1b[23~".to_vec()),
+                        K::F12 => send = Some(b"\x1b[24~".to_vec()),
+                        _ => {
+                            if ctrl {
+                                if let Some(ch) = key_char(key) {
+                                    let b = (ch as u8).to_ascii_lowercase();
+                                    if b.is_ascii_lowercase() {
+                                        send = Some(vec![b & 0x1f]);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if let Some(bytes) = send {
+                        self.sess.write(&bytes);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+fn key_char(k: egui::Key) -> Option<char> {
+    use egui::Key as K;
+    Some(match k {
+        K::A => 'a', K::B => 'b', K::C => 'c', K::D => 'd', K::E => 'e',
+        K::F => 'f', K::G => 'g', K::H => 'h', K::I => 'i', K::J => 'j',
+        K::K => 'k', K::L => 'l', K::M => 'm', K::N => 'n', K::O => 'o',
+        K::P => 'p', K::Q => 'q', K::R => 'r', K::S => 's', K::T => 't',
+        K::U => 'u', K::V => 'v', K::W => 'w', K::X => 'x', K::Y => 'y',
+        K::Z => 'z',
+        _ => return None,
+    })
+}
+
+impl eframe::App for CrtApp {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.handle_input(ctx);
+
+        egui::Window::new("CRT")
+            .open(&mut self.show_controls)
+            .default_pos([12.0, 12.0])
+            .resizable(false)
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label("Fósforo");
+                    for name in ["amber", "green", "white", "color"] {
+                        if ui.button(name).clicked() {
+                            self.params.set_phosphor(name);
+                        }
+                    }
+                });
+                ui.checkbox(&mut self.params.enabled, "CRT activado");
+                ui.add(egui::Slider::new(&mut self.params.curvature, 0.0..=0.35).text("curvatura"));
+                ui.add(egui::Slider::new(&mut self.params.scanlines, 0.0..=1.0).text("scanlines"));
+                ui.add(egui::Slider::new(&mut self.params.glow, 0.0..=1.5).text("bloom"));
+                ui.add(egui::Slider::new(&mut self.params.chroma, 0.0..=0.006).text("croma"));
+                ui.add(egui::Slider::new(&mut self.params.noise, 0.0..=0.2).text("ruido"));
+                ui.add(egui::Slider::new(&mut self.params.flicker, 0.0..=0.1).text("parpadeo"));
+                ui.add(egui::Slider::new(&mut self.params.vignette, 0.0..=0.8).text("viñeta"));
+                ui.add(egui::Slider::new(&mut self.params.persistence, 0.0..=0.92).text("fósforo"));
+                ui.add(egui::Slider::new(&mut self.params.tint_strength, 0.0..=1.0).text("tinte"));
+                ui.add(egui::Slider::new(&mut self.params.brightness, 0.5..=2.0).text("brillo"));
+                let mut fpx = self.font_px as f32;
+                let before = self.font_px;
+                if ui
+                    .add(egui::Slider::new(&mut fpx, 12.0..=28.0).step_by(1.0).text("fuente"))
+                    .changed()
+                {
+                    self.font_px = fpx as usize;
+                }
+                if self.font_px != before {
+                    self.rend = TermRenderer::new(self.font_px);
+                    self.rend.resize(
+                        self.cols as usize * self.rend.cw,
+                        self.rows as usize * self.rend.ch,
+                    );
+                }
+                ui.horizontal(|ui| {
+                    ui.label(format!("{}x{}", self.cols, self.rows));
+                    ui.label(format!("{:.0} fps", self.fps));
+                });
+            });
+
+        egui::CentralPanel::default()
+            .frame(egui::Frame::NONE.fill(egui::Color32::BLACK))
+            .show(ctx, |ui| {
+                let rect = ui.max_rect();
+                let cw = self.rend.cw as f32;
+                let ch = self.rend.ch as f32;
+                let new_cols = ((rect.width() / cw).floor() as i64).clamp(20, 400) as u16;
+                let new_rows = ((rect.height() / ch).floor() as i64).clamp(5, 200) as u16;
+                if new_cols != self.cols || new_rows != self.rows {
+                    self.cols = new_cols;
+                    self.rows = new_rows;
+                    self.sess.resize(new_cols, new_rows);
+                    self.rend.resize(
+                        new_cols as usize * self.rend.cw,
+                        new_rows as usize * self.rend.ch,
+                    );
+                }
+
+                let t_a = Instant::now();
+                {
+                    let p = self.sess.parser.lock().unwrap();
+                    self.rend.render_screen(p.screen(), self.cols, self.rows);
+                }
+                let t_b = Instant::now();
+                let time = self.t0.elapsed().as_secs_f32();
+                let params = self.params;
+                self.rend.apply_crt(&params, time, &mut self.rgba);
+                let t_c = Instant::now();
+                if std::env::var("FUSKYOM_CRT_FPS").is_ok() && self.frames % 10 == 0 {
+                    eprintln!("scr={:?} crt={:?}", t_b - t_a, t_c - t_b);
+                }
+                let (w, h) = (self.rend.w, self.rend.h);
+                if w > 0 && h > 0 {
+                    let img = egui::ColorImage::from_rgba_unmultiplied([w, h], &self.rgba);
+                    match &mut self.tex {
+                        Some(t) => t.set(img, egui::TextureOptions::LINEAR),
+                        None => {
+                            self.tex = Some(ctx.load_texture(
+                                "crt",
+                                img,
+                                egui::TextureOptions::LINEAR,
+                            ));
+                        }
+                    }
+                    if let Some(t) = &self.tex {
+                        ui.painter().image(
+                            t.id(),
+                            rect,
+                            egui::Rect::from_min_max(
+                                egui::pos2(0.0, 0.0),
+                                egui::pos2(1.0, 1.0),
+                            ),
+                            egui::Color32::WHITE,
+                        );
+                    }
+                }
+            });
+
+        self.frames += 1;
+        let dt = self.fps_t.elapsed().as_secs_f32();
+        if dt >= 0.5 {
+            self.fps = self.frames as f32 / dt;
+            if std::env::var("FUSKYOM_CRT_FPS").is_ok() {
+                let (w, h) = (self.rend.w, self.rend.h);
+                eprintln!("fps={:.1} {}x{} t={:.2}", self.fps, w, h, self.t0.elapsed().as_secs_f32());
+            }
+            self.frames = 0;
+            self.fps_t = Instant::now();
+        }
+        ctx.request_repaint_after(Duration::from_millis(33));
+    }
+}
+
+fn main() -> Result<()> {
+    let cli = parse_cli();
+    if cli.headless {
+        return headless(&cli);
+    }
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_inner_size([1160.0, 720.0])
+            .with_title("Fuskyom CRT"),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "Fuskyom CRT",
+        options,
+        Box::new(move |cc| Ok(Box::new(CrtApp::new(cc, &cli)))),
+    )
+    .map_err(|e| anyhow::anyhow!("eframe: {e}"))
+}

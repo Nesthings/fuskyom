@@ -161,6 +161,24 @@ cargo build --release
 **Recomended terminal: Windows Terminal (comes as default in Windows 11, or you can download through Microsoft Store)**
 cmd.exe classic and old PowerShell not always renderice correctly Unicode/colors.
 
+## Modo CRT (`--crt`, prototipo)
+
+`fuskyom --crt` abre fuskyom en una ventana propia con un front-end CRT
+inspirado en cool-retro-term (curvatura, scanlines, bloom/fósforo, aberración
+cromática, ruido, viñeta, persistencia y perfiles ámbar/verde/blanco/color).
+Es código propio (MIT), sin dependencias de Qt ni de cool-retro-term.
+
+- Crate: `crates/fuskyom-crt` (`portable-pty` + `vt100` + `fontdue` + `eframe`).
+- Compilar: `cargo build --release --workspace` deja `fuskyom` y `fuskyom-crt`
+  en `target/release/`; el `--crt` busca `fuskyom-crt` junto a su ejecutable.
+- Atajos: el panel flotante **CRT** permite cambiar fósforo y sliders en vivo.
+  `--no-crt` desactiva el efecto; `--headless --out x.png` saca una captura.
+- En Windows se utiliza ConPTY; en Linux/macOS, PTY normal. El hijo recibe
+  `FUSKYOM_ALLOW_MULTI=1` para no chocar con el lock de instancia única.
+- Es un prototipo: el CRT se calcula en CPU (multihilo). Lo siguiente sería
+  pasar el postproceso a un shader WGSL con wgpu y usar un atlas de glifos en
+  GPU.
+
 ## Install on Linux without compiling (latest Release binary)
 
 Every time a `vX.Y.Z` tag is published, GitHub Actions builds ready-to-run
