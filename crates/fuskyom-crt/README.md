@@ -45,9 +45,9 @@ el PTY se ajusta (TIOCSWINSZ / ConPTY) y fuskyom repinta.
 ## Estilos (presets)
 
 `--style "IBM 3278|Apple II|Commodore 64|IBM 5151|Macintosh|DEC VT100|Trinitron|Futuristic|Off"`
-o `--curvature 0.14`; también combo y slider en el panel CRT. fuskyom escribe
-`<config>/fuskyom/crt_style.txt` y `crt_curvature.txt` desde `9 → Options`
-(CRT style y CRT curvature); el host los relee cada 0.45 s y los aplica.
+o `--curvature 0.14`; también combo y slider en el panel CRT. el panel CRT escribe
+`<config>/fuskyom/crt_style.txt` y `crt_curvature.txt`; el host los relee y los
+aplica. (Los ajustes CRT ya no se muestran en 9 → Options de fuskyom.)
 `F11` / botón / `--fullscreen` alternan pantalla completa.
 
 Glifos: DejaVu Sans Mono no trae emojis; `render.rs::substitute_glyph` cambia

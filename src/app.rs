@@ -85,8 +85,6 @@ pub struct App {
     pub theme_selected: usize,
     pub show_visualizer: bool,
     pub vis_style: usize,
-    pub crt_style: usize,
-    pub crt_curvature: usize,
     pub language: u8,
     pub status_until: Option<Instant>,
     pub settings_focus: SettingsFocus,
@@ -177,8 +175,6 @@ impl App {
             theme_selected: theme_idx,
             show_visualizer: config::load_visualizer(),
             vis_style: config::load_vis_style(),
-            crt_style: config::load_crt_style(),
-            crt_curvature: config::load_crt_curvature(),
             language: {
                 let l = config::load_language();
                 i18n::set(l);
@@ -845,7 +841,7 @@ impl App {
                     self.theme_selected = (self.theme_selected + 1).min(ui::THEMES.len() - 1);
                 }
                 SettingsFocus::Options => {
-                    self.options_selected = (self.options_selected + 1).min(5);
+                    self.options_selected = (self.options_selected + 1).min(3);
                 }
             },
             KeyCode::Up | KeyCode::Char('k') => match self.settings_focus {
@@ -900,27 +896,6 @@ impl App {
                             i18n::t("Oscilloscope", "Osciloscopio")
                         ));
                     } else if self.options_selected == 3 {
-                        self.crt_style = (self.crt_style + 1) % config::CRT_STYLES.len();
-                        let _ = config::save_crt_style(self.crt_style);
-                        self.set_status(format!(
-                            "{}: {}",
-                            i18n::t("CRT style", "Estilo CRT"),
-                            config::CRT_STYLES[self.crt_style]
-                        ));
-                    } else if self.options_selected == 4 {
-                        let next = config::CRT_CURVATURE_STEPS
-                            .iter()
-                            .copied()
-                            .find(|&v| v > self.crt_curvature)
-                            .unwrap_or(config::CRT_CURVATURE_STEPS[0]);
-                        self.crt_curvature = next;
-                        let _ = config::save_crt_curvature(self.crt_curvature);
-                        self.set_status(format!(
-                            "{}: {}%",
-                            i18n::t("CRT curvature", "Curvatura CRT"),
-                            self.crt_curvature
-                        ));
-                    } else if self.options_selected == 5 {
                         self.language = if self.language == 1 { 0 } else { 1 };
                         i18n::set(self.language);
                         let _ = config::save_language(self.language);
@@ -1078,8 +1053,6 @@ impl App {
             KeyCode::Char('2') => self.enter_now_playing(),
             KeyCode::Char('9') => {
                 self.view = View::Settings;
-                self.crt_style = config::load_crt_style();
-                self.crt_curvature = config::load_crt_curvature();
                 self.language = config::load_language();
                 i18n::set(self.language);
             }

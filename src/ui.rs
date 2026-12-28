@@ -1370,7 +1370,7 @@ fn draw_settings_body(frame: &mut Frame, area: Rect, app: &App) {
             let right = Layout::default()
                 .direction(Direction::Vertical)
                 .constraints([
-                    Constraint::Length(8),
+                    Constraint::Length(6),
                     Constraint::Length(6),
                     Constraint::Min(0),
                 ])
@@ -1380,7 +1380,7 @@ fn draw_settings_body(frame: &mut Frame, area: Rect, app: &App) {
         } else {
             let right = Layout::default()
                 .direction(Direction::Vertical)
-                .constraints([Constraint::Length(8), Constraint::Min(0)])
+                .constraints([Constraint::Length(6), Constraint::Min(0)])
                 .split(cols[1]);
             draw_options_panel(frame, right[0], app);
         }
@@ -1540,21 +1540,6 @@ fn draw_options_panel(frame: &mut Frame, area: Rect, app: &App) {
             i18n::t("Oscilloscope", "Osciloscopio")
         )
     };
-    let crt_name = crate::config::CRT_STYLES
-        .get(app.crt_style)
-        .copied()
-        .unwrap_or("IBM 3278");
-    let crt_text = format!(
-        "{}: {crt_name}  ({})",
-        i18n::t("CRT style", "Estilo CRT"),
-        i18n::t("Enter: next", "Enter: siguiente")
-    );
-    let curv_text = format!(
-        "{}: {}%  ({})",
-        i18n::t("CRT curvature", "Curvatura CRT"),
-        app.crt_curvature,
-        i18n::t("Enter: next", "Enter: siguiente")
-    );
     let lang_text = if app.language == 1 {
         "Idioma: Español  (Enter: cambiar)".to_string()
     } else {
@@ -1565,8 +1550,6 @@ fn draw_options_panel(frame: &mut Frame, area: Rect, app: &App) {
         ListItem::new(truncate_end(&vis_text, width)),
         ListItem::new(truncate_end(&style_text, width)),
         ListItem::new(truncate_end(&osc_text, width)),
-        ListItem::new(truncate_end(&crt_text, width)),
-        ListItem::new(truncate_end(&curv_text, width)),
         ListItem::new(truncate_end(&lang_text, width)),
     ];
 
@@ -1576,7 +1559,7 @@ fn draw_options_panel(frame: &mut Frame, area: Rect, app: &App) {
         .highlight_symbol("▸ ");
 
     let mut state = ListState::default();
-    state.select(Some(app.options_selected.min(5)));
+    state.select(Some(app.options_selected.min(3)));
     frame.render_stateful_widget(list, area, &mut state);
 }
 

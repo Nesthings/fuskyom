@@ -171,12 +171,12 @@ Es código propio (MIT), sin dependencias de Qt ni de cool-retro-term.
 - Crate: `crates/fuskyom-crt` (`portable-pty` + `vt100` + `fontdue` + `eframe`).
 - Compilar: `cargo build --release --workspace` deja `fuskyom` y `fuskyom-crt`
   en `target/release/`; el `--crt` busca `fuskyom-crt` junto a su ejecutable.
-- **Estilos CRT** en `9 → Options → CRT style` (Enter cicla): IBM 3278
-  (ámbar), Apple II, Commodore 64, IBM 5151, Macintosh, DEC VT100, Trinitron,
-  Futuristic y Off. Ahí mismo `CRT curvature` cicla el nivel de curvatura
-  (0/5/10/14/18/24/30 %); ambos se guardan en `crt_style.txt` /
-  `crt_curvature.txt` y el front-end los aplica en caliente (también se pueden
-  cambiar desde el panel flotante **CRT** o con `--style` / `--curvature`).
+- **Estilos CRT**: se eligen sólo desde el panel flotante **CRT** (desplegable
+  *Style*): IBM 3278 (ámbar), Apple II, Commodore 64, IBM 5151, Macintosh,
+  DEC VT100, Trinitron, Futuristic y Off. Ahí mismo está el slider de
+  *curvature*; ambos se guardan en `crt_style.txt` / `crt_curvature.txt`.
+  También por CLI con `--style` / `--curvature`. (No aparecen en 9 → Options
+  para no mezclar ajustes.)
 - **Pantalla completa**: `F11` o el botón del panel CRT; `--fullscreen` al
   arrancar. **Panel CRT**: `F10` lo oculta/muestra (si lo cierras con la X
   queda un botón `CRT (F10)` arriba a la izquierda).
