@@ -180,6 +180,13 @@ Es código propio (MIT), sin dependencias de Qt ni de cool-retro-term.
 - **Pantalla completa**: `F11` o el botón del panel CRT; `--fullscreen` al
   arrancar. **Panel CRT**: `F10` lo oculta/muestra (si lo cierras con la X
   queda un botón `CRT (F10)` arriba a la izquierda).
+- **Idioma**: toda la interfaz y el panel CRT están en inglés por defecto;
+  `9 → Options → Language` alterna English/Español (se guarda en
+  `language.txt`; se traduce también el panel CRT en vivo).
+- **Navegación de Settings**: hay una línea fija arriba con los controles
+  (`Tab / ← →`, `↑ ↓`, `Enter`, `a/d`). La barra inferior anuncia
+  `/ to search` y los mensajes temporales (tema aplicado, volumen, etc.)
+  desaparecen solos a los 4 s.
 - **Sin terminal en Windows**: `fuskyom-crt.exe` es subsistema GUI en release;
   ejecútalo directamente (acceso directo o doble clic) y abre la ventana sin
   consola. Busca `fuskyom.exe` junto a él y, si no pasas carpeta, usa las

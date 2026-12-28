@@ -16,6 +16,7 @@ use ratatui::Frame;
 
 use crate::app::{App, PlayState, RandomMode, SettingsFocus, View};
 use crate::art::ArtState;
+use crate::i18n;
 use crate::library;
 use crate::scope::{dbfs, envelope, fmt_rate, levels, ScopeBuffer, WINDOW_MS};
 
@@ -363,6 +364,7 @@ fn render_art_centered(frame: &mut Frame, area: Rect, text: Text<'static>) {
 // ── Dibujado principal ────────────────────────────────────────────────────────
 
 pub fn draw(frame: &mut Frame, app: &mut App, scope: &ScopeBuffer) {
+    app.expire_status();
     let root = frame.area();
     // El logo ASCII (arte braille a color) sustituye a la leyenda "FUSKYOM —
     // Terminal Music Player" cuando hay espacio real para verlo con detalle.
@@ -532,7 +534,7 @@ fn draw_tab_bar(frame: &mut Frame, area: Rect, app: &App) {
                 theme,
                 app.view == View::Browser,
                 ICON_FOLDER,
-                "1 Browser",
+                i18n::t("1 Browser", "1 Navegador"),
             );
             draw_tab_button(
                 frame,
@@ -540,7 +542,7 @@ fn draw_tab_bar(frame: &mut Frame, area: Rect, app: &App) {
                 theme,
                 app.view == View::NowPlaying,
                 ICON_PLAY,
-                "2 Now Playing",
+                i18n::t("2 Now Playing", "2 Reproduciendo"),
             );
             draw_tab_button(
                 frame,
@@ -548,7 +550,7 @@ fn draw_tab_bar(frame: &mut Frame, area: Rect, app: &App) {
                 theme,
                 app.view == View::Settings,
                 ICON_GEAR,
-                "9 Settings",
+                i18n::t("9 Settings", "9 Ajustes"),
             );
 
             // Logo braille centrado respecto al ancho COMPLETO del terminal.
@@ -573,7 +575,10 @@ fn draw_tab_bar(frame: &mut Frame, area: Rect, app: &App) {
                     height: 1,
                 };
                 let center = Line::from(vec![Span::styled(
-                    "FUSKYOM — Terminal Music Player",
+                    i18n::t(
+                        "FUSKYOM — Terminal Music Player",
+                        "FUSKYOM — Reproductor de música en terminal",
+                    ),
                     Style::default()
                         .fg(theme.primary)
                         .add_modifier(Modifier::BOLD),
@@ -592,9 +597,15 @@ fn draw_tab_bar(frame: &mut Frame, area: Rect, app: &App) {
                 ])
                 .split(area);
             let left = Line::from(vec![
-                make("[1] Browser", app.view == View::Browser),
+                make(
+                    if i18n::es() { "[1] Navegador" } else { "[1] Browser" },
+                    app.view == View::Browser,
+                ),
                 Span::raw(" "),
-                make("[2] Now Playing", app.view == View::NowPlaying),
+                make(
+                    if i18n::es() { "[2] Reproduciendo" } else { "[2] Now Playing" },
+                    app.view == View::NowPlaying,
+                ),
             ]);
             frame.render_widget(Paragraph::new(left), tabs[0]);
             let center = Line::from(vec![Span::styled(
@@ -604,13 +615,20 @@ fn draw_tab_bar(frame: &mut Frame, area: Rect, app: &App) {
                     .add_modifier(Modifier::BOLD),
             )]);
             frame.render_widget(Paragraph::new(center).alignment(Alignment::Center), tabs[1]);
-            let right = Line::from(vec![make("[9] Settings", app.view == View::Settings)]);
+            let right = Line::from(vec![make(
+                if i18n::es() { "[9] Ajustes" } else { "[9] Settings" },
+                app.view == View::Settings,
+            )]);
             frame.render_widget(Paragraph::new(right).alignment(Alignment::Right), tabs[2]);
         }
     } else {
         // Terminal angosta: pestañas compactas, sin marca central que se solape.
         let (b, n, s) = if area.width >= 42 {
-            ("1 Browser", "2 Playing", "9 Settings")
+            (
+                i18n::t("1 Browser", "1 Navegador"),
+                i18n::t("2 Playing", "2 Repr."),
+                i18n::t("9 Settings", "9 Ajustes"),
+            )
         } else {
             ("1", "2", "9")
         };
@@ -682,11 +700,16 @@ fn draw_browser(frame: &mut Frame, area: Rect, app: &mut App) {
             .collect();
 
         let raw_title = if app.at_root_picker {
-            "Pick a library".to_string()
+            i18n::t("Pick a library", "Elige una biblioteca").to_string()
         } else if app.search_query.is_empty() {
             app.cwd.display().to_string()
         } else {
-            format!("{} ({} results)", app.cwd.display(), items.len())
+            format!(
+                "{} ({} {})",
+                app.cwd.display(),
+                items.len(),
+                i18n::t("results", "resultados")
+            )
         };
         let title = truncate_middle(&raw_title, title_width);
         (items, title)
@@ -711,7 +734,7 @@ fn draw_browser(frame: &mut Frame, area: Rect, app: &mut App) {
 /// su primera pista y el número de canciones.
 fn draw_preview(frame: &mut Frame, area: Rect, app: &mut App) {
     let theme = theme_of(app);
-    let block = panel("Preview", theme, false);
+    let block = panel(i18n::t("Preview", "Vista previa"), theme, false);
     let inner = block.inner(area);
     frame.render_widget(block, area);
     if inner.width < 8 || inner.height == 0 {
@@ -721,7 +744,7 @@ fn draw_preview(frame: &mut Frame, area: Rect, app: &mut App) {
     let Some(entry) = app.selected_entry() else {
         frame.render_widget(
             Paragraph::new(Span::styled(
-                "(nothing selected)",
+                i18n::t("(nothing selected)", "(nada seleccionado)"),
                 Style::default().fg(theme.dim),
             )),
             inner,
@@ -771,7 +794,7 @@ fn draw_preview(frame: &mut Frame, area: Rect, app: &mut App) {
         if entry.is_dir && dir_files.is_empty() {
             frame.render_widget(
                 Paragraph::new(Span::styled(
-                    "(no audio files)",
+                    i18n::t("(no audio files)", "(sin archivos de audio)"),
                     Style::default().fg(theme.dim),
                 )),
                 aa,
@@ -786,14 +809,14 @@ fn draw_preview(frame: &mut Frame, area: Rect, app: &mut App) {
                 ArtState::Ready(art) => render_art_centered(frame, aa, art),
                 ArtState::Pending => frame.render_widget(
                     Paragraph::new(Span::styled(
-                        "Loading cover…",
+                        i18n::t("Loading cover…", "Cargando portada…"),
                         Style::default().fg(theme.dim),
                     )),
                     aa,
                 ),
                 ArtState::ChafaMissing => frame.render_widget(
                     Paragraph::new(Span::styled(
-                        "chafa is not installed",
+                        i18n::t("chafa is not installed", "chafa no está instalado"),
                         Style::default().fg(theme.dim),
                     )),
                     aa,
@@ -815,7 +838,7 @@ fn draw_preview(frame: &mut Frame, area: Rect, app: &mut App) {
 
     if let Some(m) = &meta {
         let artist = if m.artist.is_empty() {
-            "Unknown artist"
+            i18n::t("Unknown artist", "Artista desconocido")
         } else {
             &m.artist
         };
@@ -828,7 +851,12 @@ fn draw_preview(frame: &mut Frame, area: Rect, app: &mut App) {
             lines.push(Line::from(Span::styled(album_line, dim_style)));
             lines.push(Line::from(Span::styled(
                 truncate_end(
-                    &format!("{} tracks · Enter to open", dir_files.len()),
+                    &format!(
+                        "{} {} · {}",
+                        dir_files.len(),
+                        i18n::t("tracks", "pistas"),
+                        i18n::t("Enter to open", "Enter para abrir")
+                    ),
                     info_width,
                 ),
                 dim_style,
@@ -853,12 +881,21 @@ fn draw_preview(frame: &mut Frame, area: Rect, app: &mut App) {
                 .map(|e| e.to_string_lossy().to_uppercase())
                 .unwrap_or_default();
             lines.push(Line::from(Span::styled(
-                truncate_end(&format!("{ext} · Enter to play"), info_width),
+                truncate_end(
+                    &format!(
+                        "{ext} · {}",
+                        i18n::t("Enter to play", "Enter para reproducir")
+                    ),
+                    info_width,
+                ),
                 dim_style,
             )));
         }
     } else if !entry.is_dir {
-        lines.push(Line::from(Span::styled("Enter to play", dim_style)));
+        lines.push(Line::from(Span::styled(
+            i18n::t("Enter to play", "Enter para reproducir"),
+            dim_style,
+        )));
     }
 
     frame.render_widget(Paragraph::new(lines), info_area);
@@ -885,7 +922,10 @@ fn draw_placeholder(frame: &mut Frame, area: Rect, theme: &Theme) {
                 .fg(theme.primary)
                 .add_modifier(Modifier::BOLD),
         )),
-        Line::from(Span::styled("No cover art", Style::default().fg(theme.dim))),
+        Line::from(Span::styled(
+            i18n::t("No cover art", "Sin portada"),
+            Style::default().fg(theme.dim),
+        )),
     ];
     let widget = Paragraph::new(lines).alignment(Alignment::Center).block(
         Block::default()
@@ -906,7 +946,7 @@ fn draw_search_box(frame: &mut Frame, area: Rect, app: &App) {
             .border_type(BorderType::Rounded)
             .border_style(Style::default().fg(theme.primary))
             .title(Span::styled(
-                " Search (Esc or / to exit) ",
+                i18n::t(" Search (Esc or / to exit) ", " Buscar (Esc o / para salir) "),
                 Style::default().fg(theme.primary),
             )),
     );
@@ -963,7 +1003,7 @@ fn draw_now_playing(frame: &mut Frame, area: Rect, app: &mut App, scope: &ScopeB
 
 fn draw_art_column(frame: &mut Frame, area: Rect, app: &mut App, scope: &ScopeBuffer) {
     let theme = theme_of(app);
-    let block = panel("Album Art", theme, false);
+    let block = panel(i18n::t("Album Art", "Portada"), theme, false);
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
@@ -998,7 +1038,10 @@ fn draw_art_column(frame: &mut Frame, area: Rect, app: &mut App, scope: &ScopeBu
             ),
             ArtState::ChafaMissing => frame.render_widget(
                 Paragraph::new(Span::styled(
-                    "chafa is not installed\nsudo apt install chafa",
+                    i18n::t(
+                        "chafa is not installed\nsudo apt install chafa",
+                        "chafa no está instalado\nsudo apt install chafa",
+                    ),
                     Style::default().fg(theme.dim),
                 )),
                 art_area,
@@ -1008,7 +1051,7 @@ fn draw_art_column(frame: &mut Frame, area: Rect, app: &mut App, scope: &ScopeBu
     } else {
         frame.render_widget(
             Paragraph::new(Span::styled(
-                "Nothing playing",
+                i18n::t("Nothing playing", "Nada sonando"),
                 Style::default().fg(theme.dim),
             )),
             art_area,
@@ -1101,18 +1144,28 @@ fn draw_scope(frame: &mut Frame, area: Rect, theme: &Theme, scope: &ScopeBuffer,
     let window_frames = snap.frames_for_ms(WINDOW_MS);
     let peak_label = match dbfs(snap.peak) {
         Some(db) => format!("{db:>5.1} dBFS"),
-        None => "no signal".to_string(),
+        None => i18n::t("no signal", "sin señal").to_string(),
     };
-    let ch_label = if snap.channels >= 2 { "stereo" } else { "mono" };
+    let ch_label = if snap.channels >= 2 {
+        i18n::t("stereo", "estéreo")
+    } else {
+        "mono"
+    };
     let rate_label = fmt_rate(snap.sample_rate);
     let max_title_w = area.width.saturating_sub(2) as usize;
     // Título adaptable: primero la versión completa y si el panel es estrecho
     // va soltando datos (canales, luego rate) antes de recortar a lo bruto.
     let candidates = [
-        format!(" Oscilloscope · {rate_label} · {ch_label} · {peak_label} "),
-        format!(" Scope · {rate_label} · {peak_label} "),
-        format!(" Scope · {peak_label} "),
-        " Oscilloscope ".to_string(),
+        format!(
+            " {} · {rate_label} · {ch_label} · {peak_label} ",
+            i18n::t("Oscilloscope", "Osciloscopio")
+        ),
+        format!(
+            " {} · {rate_label} · {peak_label} ",
+            i18n::t("Scope", "Alcance")
+        ),
+        format!(" {} · {peak_label} ", i18n::t("Scope", "Alcance")),
+        format!(" {} ", i18n::t("Oscilloscope", "Osciloscopio")),
     ];
     let title = candidates
         .iter()
@@ -1180,7 +1233,7 @@ fn draw_scope(frame: &mut Frame, area: Rect, theme: &Theme, scope: &ScopeBuffer,
 
 fn draw_track_panel(frame: &mut Frame, area: Rect, app: &mut App) {
     let theme = theme_of(app);
-    let block = panel("Track", theme, false);
+    let block = panel(i18n::t("Track", "Pista"), theme, false);
     let inner = block.inner(area);
     frame.render_widget(block, area);
     let w = inner.width as usize;
@@ -1194,7 +1247,7 @@ fn draw_track_panel(frame: &mut Frame, area: Rect, app: &mut App) {
         let meta = &app.current_meta;
         let title = truncate_end(meta.display_title(), w);
         let artist_raw = if meta.artist.is_empty() {
-            "Unknown artist".to_string()
+            i18n::t("Unknown artist", "Artista desconocido").to_string()
         } else {
             meta.artist.clone()
         };
@@ -1215,7 +1268,7 @@ fn draw_track_panel(frame: &mut Frame, area: Rect, app: &mut App) {
 
 fn draw_queue_panel(frame: &mut Frame, area: Rect, app: &mut App) {
     let theme = theme_of(app);
-    let title = format!("Queue · {}", app.queue.len());
+    let title = format!("{} · {}", i18n::t("Queue", "Cola"), app.queue.len());
     let block = panel(&title, theme, false);
     let inner_width = area.width.saturating_sub(4) as usize;
 
@@ -1264,6 +1317,31 @@ fn draw_queue_panel(frame: &mut Frame, area: Rect, app: &mut App) {
 }
 
 fn draw_settings(frame: &mut Frame, area: Rect, app: &App) {
+    // Línea de ayuda de navegación, siempre visible arriba de los módulos.
+    let theme = theme_of(app);
+    let hint = i18n::t(
+        "Tab / ← →: change module · ↑ ↓: select · Enter: apply or toggle · a/d: add/remove folder",
+        "Tab / ← →: cambiar módulo · ↑ ↓: seleccionar · Enter: aplicar o alternar · a/d: añadir/quitar carpeta",
+    );
+    if area.height > 10 {
+        let split = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([Constraint::Length(1), Constraint::Min(3)])
+            .split(area);
+        frame.render_widget(
+            Paragraph::new(Line::from(Span::styled(
+                truncate_end(hint, split[0].width as usize),
+                Style::default().fg(theme.dim),
+            )))
+            .alignment(Alignment::Center),
+            split[0],
+        );
+        return draw_settings_body(frame, split[1], app);
+    }
+    draw_settings_body(frame, area, app);
+}
+
+fn draw_settings_body(frame: &mut Frame, area: Rect, app: &App) {
     let area = if app.adding_path {
         let split = Layout::default()
             .direction(Direction::Vertical)
@@ -1292,8 +1370,8 @@ fn draw_settings(frame: &mut Frame, area: Rect, app: &App) {
             let right = Layout::default()
                 .direction(Direction::Vertical)
                 .constraints([
-                    Constraint::Length(5),
-                    Constraint::Length(7),
+                    Constraint::Length(8),
+                    Constraint::Length(6),
                     Constraint::Min(0),
                 ])
                 .split(cols[1]);
@@ -1302,7 +1380,7 @@ fn draw_settings(frame: &mut Frame, area: Rect, app: &App) {
         } else {
             let right = Layout::default()
                 .direction(Direction::Vertical)
-                .constraints([Constraint::Length(5), Constraint::Min(0)])
+                .constraints([Constraint::Length(8), Constraint::Min(0)])
                 .split(cols[1]);
             draw_options_panel(frame, right[0], app);
         }
@@ -1330,13 +1408,23 @@ fn draw_settings(frame: &mut Frame, area: Rect, app: &App) {
 fn draw_dirs_panel(frame: &mut Frame, area: Rect, app: &App) {
     let theme = theme_of(app);
     let focused = app.settings_focus == SettingsFocus::Directories;
-    let block = panel("Default music directories", theme, focused);
+    let block = panel(
+        i18n::t(
+            "Default music directories",
+            "Directorios de música predeterminados",
+        ),
+        theme,
+        focused,
+    );
     let inner_w = area.width.saturating_sub(6) as usize; // bordes + "▸ "
 
     let dir_items: Vec<ListItem> = if app.library_roots.is_empty() {
         vec![ListItem::new(Span::styled(
             truncate_end(
-                "(no directories -- press 'a' to add one)",
+                i18n::t(
+                    "(no directories -- press 'a' to add one)",
+                    "(sin directorios -- pulsa 'a' para añadir uno)",
+                ),
                 area.width.saturating_sub(4) as usize,
             ),
             Style::default().fg(theme.dim),
@@ -1371,7 +1459,11 @@ fn draw_dirs_panel(frame: &mut Frame, area: Rect, app: &App) {
 fn draw_themes_panel(frame: &mut Frame, area: Rect, app: &App) {
     let theme = theme_of(app);
     let focused = app.settings_focus == SettingsFocus::Themes;
-    let block = panel("Themes (Enter to apply)", theme, focused);
+    let block = panel(
+        i18n::t("Themes (Enter to apply)", "Temas (Enter para aplicar)"),
+        theme,
+        focused,
+    );
 
     let theme_items: Vec<ListItem> = THEMES
         .iter()
@@ -1399,38 +1491,83 @@ fn draw_themes_panel(frame: &mut Frame, area: Rect, app: &App) {
 fn draw_options_panel(frame: &mut Frame, area: Rect, app: &App) {
     let theme = theme_of(app);
     let focused = app.settings_focus == SettingsFocus::Options;
-    let block = panel("Options (Enter to toggle)", theme, focused);
+    let block = panel(
+        i18n::t(
+            "Options (Enter to toggle / cycle)",
+            "Opciones (Enter para activar / ciclar)",
+        ),
+        theme,
+        focused,
+    );
 
     let vis_text = if app.show_visualizer {
-        "[*] Show wave visualizer"
+        format!(
+            "[*] {}",
+            i18n::t("Show wave visualizer", "Mostrar visualizador de onda")
+        )
     } else {
-        "[ ] Show wave visualizer"
+        format!(
+            "[ ] {}",
+            i18n::t("Show wave visualizer", "Mostrar visualizador de onda")
+        )
     };
     // Fila 1: barra/sparkline (Enter alterna entre ambas).
     // Fila 2: oscilador (Enter lo selecciona).
     let style_text = match app.vis_style {
-        0 => "[*] Style: Bar chart".to_string(),
-        1 => "[*] Style: Sparkline".to_string(),
-        _ => "[ ] Style: Bar chart / Sparkline".to_string(),
+        0 => format!(
+            "[*] {}: {}",
+            i18n::t("Style", "Estilo"),
+            i18n::t("Bar chart", "Barras")
+        ),
+        1 => format!("[*] {}: {}", i18n::t("Style", "Estilo"), "Sparkline"),
+        _ => format!(
+            "[ ] {}: {} / {}",
+            i18n::t("Style", "Estilo"),
+            i18n::t("Bar chart", "Barras"),
+            "Sparkline"
+        ),
     };
     let osc_text = if app.vis_style == 2 {
-        "[*] Style: Oscilloscope"
+        format!(
+            "[*] {}: {}",
+            i18n::t("Style", "Estilo"),
+            i18n::t("Oscilloscope", "Osciloscopio")
+        )
     } else {
-        "[ ] Style: Oscilloscope"
+        format!(
+            "[ ] {}: {}",
+            i18n::t("Style", "Estilo"),
+            i18n::t("Oscilloscope", "Osciloscopio")
+        )
     };
     let crt_name = crate::config::CRT_STYLES
         .get(app.crt_style)
         .copied()
         .unwrap_or("IBM 3278");
-    let crt_text = format!("CRT style: {crt_name}  (Enter: next)");
-    let curv_text = format!("CRT curvature: {}%  (Enter: next)", app.crt_curvature);
+    let crt_text = format!(
+        "{}: {crt_name}  ({})",
+        i18n::t("CRT style", "Estilo CRT"),
+        i18n::t("Enter: next", "Enter: siguiente")
+    );
+    let curv_text = format!(
+        "{}: {}%  ({})",
+        i18n::t("CRT curvature", "Curvatura CRT"),
+        app.crt_curvature,
+        i18n::t("Enter: next", "Enter: siguiente")
+    );
+    let lang_text = if app.language == 1 {
+        "Idioma: Español  (Enter: cambiar)".to_string()
+    } else {
+        "Language: English  (Enter: toggle)".to_string()
+    };
     let width = area.width.saturating_sub(6) as usize;
     let items = vec![
-        ListItem::new(truncate_end(vis_text, width)),
+        ListItem::new(truncate_end(&vis_text, width)),
         ListItem::new(truncate_end(&style_text, width)),
-        ListItem::new(truncate_end(osc_text, width)),
+        ListItem::new(truncate_end(&osc_text, width)),
         ListItem::new(truncate_end(&crt_text, width)),
         ListItem::new(truncate_end(&curv_text, width)),
+        ListItem::new(truncate_end(&lang_text, width)),
     ];
 
     let list = List::new(items)
@@ -1439,21 +1576,27 @@ fn draw_options_panel(frame: &mut Frame, area: Rect, app: &App) {
         .highlight_symbol("▸ ");
 
     let mut state = ListState::default();
-    state.select(Some(app.options_selected.min(4)));
+    state.select(Some(app.options_selected.min(5)));
     frame.render_stateful_widget(list, area, &mut state);
 }
 
 fn draw_donation_panel(frame: &mut Frame, area: Rect, app: &App) {
     let theme = theme_of(app);
-    let block = panel("Support ☕", theme, false);
+    let block = panel(i18n::t("Support ☕", "Apóyame ☕"), theme, false);
     let inner_w = area.width.saturating_sub(4) as usize;
     let donation_text = vec![
         Line::from(Span::styled(
-            truncate_end("Thanks for using fuskyom!", inner_w),
+            truncate_end(
+                i18n::t("Thanks for using fuskyom!", "¡Gracias por usar fuskyom!"),
+                inner_w,
+            ),
             Style::default().fg(theme.fg),
         )),
         Line::from(Span::styled(
-            truncate_end("You can invite me a coffee", inner_w),
+            truncate_end(
+                i18n::t("You can invite me a coffee", "Puedes invitarme un café"),
+                inner_w,
+            ),
             Style::default().fg(theme.dim),
         )),
         Line::from(""),
@@ -1480,7 +1623,10 @@ fn draw_path_input(frame: &mut Frame, area: Rect, app: &App) {
             .border_type(BorderType::Rounded)
             .border_style(Style::default().fg(theme.primary))
             .title(Span::styled(
-                " New directory (Enter to confirm, Esc to cancel) ",
+                i18n::t(
+                    " New directory (Enter to confirm, Esc to cancel) ",
+                    " Nuevo directorio (Enter para confirmar, Esc para cancelar) ",
+                ),
                 Style::default().fg(theme.primary),
             )),
     );
@@ -1503,7 +1649,7 @@ fn draw_mini_player(frame: &mut Frame, area: Rect, app: &App) {
             format!("{} — {}", meta.display_title(), meta.artist)
         }
     } else {
-        "— no track playing —".to_string()
+        i18n::t("— no track playing —", "— ninguna pista sonando —").to_string()
     };
     let name = truncate_end(&raw_name, area.width.saturating_sub(8) as usize);
 
@@ -1546,9 +1692,9 @@ fn draw_mini_player(frame: &mut Frame, area: Rect, app: &App) {
 /// disponible para que nunca se desborde ni pise el mensaje de la izquierda.
 fn playback_summary(app: &App, max_width: usize) -> String {
     let state = match app.play_state {
-        PlayState::Playing => "▸ Playing",
-        PlayState::Paused => "⏸ Paused",
-        PlayState::Stopped => "⏹ Stopped",
+        PlayState::Playing => i18n::t("▸ Playing", "▸ Reproduciendo"),
+        PlayState::Paused => i18n::t("⏸ Paused", "⏸ Pausa"),
+        PlayState::Stopped => i18n::t("⏹ Stopped", "⏹ Detenido"),
     };
     let icon = match app.play_state {
         PlayState::Playing => "▸",
@@ -1592,7 +1738,7 @@ fn draw_status_line(frame: &mut Frame, area: Rect, app: &App) {
     let summary_w = width_of(&summary);
 
     let left_text = if app.status.is_empty() {
-        "? help".to_string()
+        i18n::t("? help", "? ayuda").to_string()
     } else {
         app.status.clone()
     };
@@ -1634,21 +1780,21 @@ fn draw_status_line(frame: &mut Frame, area: Rect, app: &App) {
 fn draw_help_overlay(frame: &mut Frame, area: Rect, app: &App) {
     let theme = theme_of(app);
     let rows: [(&str, &str); 15] = [
-        ("j / k · ↑ / ↓", "Move selection / queue cursor"),
-        ("Enter", "Open folder / play track or queue item"),
-        ("← / Backspace · h", "Go up a directory"),
-        ("→ · l", "Open folder / play track"),
-        ("/", "Filter by name"),
-        ("Space", "Pause / resume"),
-        ("s", "Stop"),
-        ("n / p", "Next / previous track"),
-        ("+ / -", "Volume up / down"),
-        (", / .", "Seek -5s / +5s"),
-        ("d", "Cycle random (off / album / global)"),
-        ("r", "Toggle repeat"),
-        ("1 / 2 / 9 · Tab", "Browser / Now Playing / Settings"),
-        ("q · Ctrl+C", "Quit"),
-        ("?", "Toggle this help"),
+        ("j / k · ↑ / ↓", i18n::t("Move selection / queue cursor", "Mover selección / cursor de la cola")),
+        ("Enter", i18n::t("Open folder / play track or queue item", "Abrir carpeta / reproducir pista o cola")),
+        ("← / Backspace · h", i18n::t("Go up a directory", "Subir un directorio")),
+        ("→ · l", i18n::t("Open folder / play track", "Abrir carpeta / reproducir pista")),
+        ("/", i18n::t("Filter by name", "Filtrar por nombre")),
+        ("Space", i18n::t("Pause / resume", "Pausa / reanudar")),
+        ("s", i18n::t("Stop", "Detener")),
+        ("n / p", i18n::t("Next / previous track", "Pista siguiente / anterior")),
+        ("+ / -", i18n::t("Volume up / down", "Subir / bajar volumen")),
+        (", / .", i18n::t("Seek -5s / +5s", "Retroceder -5s / avanzar +5s")),
+        ("d", i18n::t("Cycle random (off / album / global)", "Alternar aleatorio (no / álbum / global)")),
+        ("r", i18n::t("Toggle repeat", "Alternar repetición")),
+        ("1 / 2 / 9 · Tab", i18n::t("Browser / Now Playing / Settings", "Navegador / Reproduciendo / Ajustes")),
+        ("q · Ctrl+C", i18n::t("Quit", "Salir")),
+        ("?", i18n::t("Toggle this help", "Mostrar/ocultar esta ayuda")),
     ];
 
     let key_w = rows.iter().map(|(k, _)| width_of(k)).max().unwrap_or(0);
@@ -1674,7 +1820,7 @@ fn draw_help_overlay(frame: &mut Frame, area: Rect, app: &App) {
         .border_type(BorderType::Rounded)
         .border_style(Style::default().fg(theme.primary))
         .title(Span::styled(
-            " Keybindings ",
+            i18n::t(" Keybindings ", " Atajos "),
             Style::default()
                 .fg(theme.primary)
                 .add_modifier(Modifier::BOLD),
@@ -1699,7 +1845,7 @@ fn draw_help_overlay(frame: &mut Frame, area: Rect, app: &App) {
     if inner.height as usize > max_rows {
         lines.push(Line::from(""));
         lines.push(Line::from(Span::styled(
-            "Press any key to close",
+            i18n::t("Press any key to close", "Pulsa cualquier tecla para cerrar"),
             Style::default().fg(theme.dim),
         )));
     }

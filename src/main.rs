@@ -1,6 +1,7 @@
 mod app;
 mod art;
 mod config;
+mod i18n;
 mod library;
 mod logo;
 mod metadata;

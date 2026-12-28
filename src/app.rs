@@ -1,12 +1,13 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::art::ArtRenderer;
 use crate::config;
+use crate::i18n;
 use crate::library::{self, Entry};
 use crate::metadata::{MetaCache, TrackMeta};
 use crate::player::{PlayerCommand, PlayerEvent};
@@ -86,6 +87,8 @@ pub struct App {
     pub vis_style: usize,
     pub crt_style: usize,
     pub crt_curvature: usize,
+    pub language: u8,
+    pub status_until: Option<Instant>,
     pub settings_focus: SettingsFocus,
     pub options_selected: usize,
 
@@ -126,6 +129,31 @@ pub struct App {
 }
 
 impl App {
+    /// Texto base de la barra de estado (traducido).
+    pub fn default_status() -> String {
+        i18n::t(
+            "Welcome to fuskyom — / to search · ? for keybinds · 9 for Settings",
+            "Bienvenido a fuskyom — / para buscar · ? para atajos · 9 para Ajustes",
+        )
+        .to_string()
+    }
+
+    /// Mensajes temporales: vuelven solos al texto base pasados unos segundos.
+    pub fn set_status(&mut self, msg: impl Into<String>) {
+        self.status = msg.into();
+        self.status_until = Some(Instant::now() + Duration::from_secs(4));
+    }
+
+    /// Si el mensaje temporal expiró, restaura el texto base.
+    pub fn expire_status(&mut self) {
+        if let Some(until) = self.status_until {
+            if Instant::now() >= until {
+                self.status = Self::default_status();
+                self.status_until = None;
+            }
+        }
+    }
+
     pub fn new(library_roots: Vec<PathBuf>, cmd_tx: Sender<PlayerCommand>) -> Self {
         // Clamp por si el archivo de config fue editado a mano con un índice
         // fuera de rango: indexar THEMES sin validar hacía panic.
@@ -151,6 +179,12 @@ impl App {
             vis_style: config::load_vis_style(),
             crt_style: config::load_crt_style(),
             crt_curvature: config::load_crt_curvature(),
+            language: {
+                let l = config::load_language();
+                i18n::set(l);
+                l
+            },
+            status_until: None,
             settings_focus: SettingsFocus::Directories,
             options_selected: 0,
 
@@ -168,7 +202,7 @@ impl App {
             volume: 1.0,
             repeat: false,
             random_mode: RandomMode::Off,
-            status: "Welcome to fuskyom — ? for keybinds, 9 for Settings".to_string(),
+            status: Self::default_status(),
             show_help: false,
             consecutive_errors: 0,
             art: ArtRenderer::new(),
@@ -448,10 +482,16 @@ impl App {
 
                     let _ = self.cmd_tx.send(PlayerCommand::Play(path));
                 } else if self.global_scan_rx.is_some() {
-                    self.status = "Global library is still scanning…".to_string();
+                    self.set_status(i18n::t(
+                        "Global library is still scanning…",
+                        "La biblioteca global sigue escaneándose…",
+                    ));
                 } else {
                     self.start_global_scan();
-                    self.status = "Scanning library for global random…".to_string();
+                    self.set_status(i18n::t(
+                        "Scanning library for global random…",
+                        "Escaneando la biblioteca para el azar global…",
+                    ));
                 }
             }
             RandomMode::Album => {
@@ -471,7 +511,7 @@ impl App {
                         self.play_current_queue_item();
                     } else {
                         self.stop();
-                        self.status = "End of queue".to_string();
+                        self.set_status(i18n::t("End of queue", "Fin de la cola"));
                     }
                 }
             }
@@ -500,7 +540,7 @@ impl App {
             return;
         };
         if pos == 0 {
-            self.status = "Start of history".to_string();
+            self.set_status(i18n::t("Start of history", "Inicio del historial"));
             return;
         }
         let target = pos - 1;
@@ -562,12 +602,16 @@ impl App {
                 let count = files.len();
                 self.global_queue = files;
                 self.global_scan_rx = None;
-                self.status = format!("Global random ready · {count} tracks");
+                self.set_status(format!(
+                    "{} · {count} {}",
+                    i18n::t("Global random ready", "Azar global listo"),
+                    i18n::t("tracks", "pistas")
+                ));
             }
             Err(mpsc::TryRecvError::Empty) => {}
             Err(mpsc::TryRecvError::Disconnected) => {
                 self.global_scan_rx = None;
-                self.status = "Global scan failed".to_string();
+                self.set_status(i18n::t("Global scan failed", "Falló el escaneo global"));
             }
         }
     }
@@ -575,7 +619,11 @@ impl App {
     pub fn adjust_volume(&mut self, delta: f32) {
         self.volume = (self.volume + delta).clamp(0.0, 2.0);
         let _ = self.cmd_tx.send(PlayerCommand::SetVolume(self.volume));
-        self.status = format!("Volume: {:.0}%", self.volume * 100.0);
+        self.set_status(format!(
+            "{}: {:.0}%",
+            i18n::t("Volume", "Volumen"),
+            self.volume * 100.0
+        ));
     }
 
     pub fn seek_by(&mut self, secs: f32) {
@@ -628,13 +676,17 @@ impl App {
                     let failures = self.consecutive_errors;
                     self.stop();
                     self.consecutive_errors = 0;
-                    self.status = format!("Stopped after {failures} tracks failed to play");
+                    self.set_status(format!(
+                        "{} {failures} {}",
+                        i18n::t("Stopped after", "Detenido tras fallar"),
+                        i18n::t("tracks failed to play", "pistas")
+                    ));
                 } else {
                     self.next_track();
                 }
             }
             PlayerEvent::Error(msg) => {
-                self.status = format!("Error: {msg}");
+                self.set_status(format!("{}: {msg}", i18n::t("Error", "Error")));
                 self.consecutive_errors = self.consecutive_errors.saturating_add(1);
             }
         }
@@ -653,7 +705,11 @@ impl App {
         }
         let path = config::expand_tilde(raw);
         if !path.is_dir() {
-            self.status = format!("Not a valid directory: {}", path.display());
+            self.set_status(format!(
+                "{}: {}",
+                i18n::t("Not a valid directory", "Directorio no válido"),
+                path.display()
+            ));
             return;
         }
         if !self.library_roots.iter().any(|p| p == &path) {
@@ -661,8 +717,14 @@ impl App {
             self.library_roots.sort();
             self.library_roots.dedup();
             match config::save_library_paths(&self.library_roots) {
-                Ok(()) => self.status = "Directory added and saved".to_string(),
-                Err(e) => self.status = format!("Could not save config: {e}"),
+                Ok(()) => self.set_status(i18n::t(
+                    "Directory added and saved",
+                    "Directorio añadido y guardado",
+                )),
+                Err(e) => self.set_status(format!(
+                    "{}: {e}",
+                    i18n::t("Could not save config", "No se pudo guardar la configuración")
+                )),
             }
         }
         self.adding_path = false;
@@ -682,8 +744,11 @@ impl App {
             .min(self.library_roots.len().saturating_sub(1));
 
         match config::save_library_paths(&self.library_roots) {
-            Ok(()) => self.status = "Directory removed".to_string(),
-            Err(e) => self.status = format!("Could not save config: {e}"),
+            Ok(()) => self.set_status(i18n::t("Directory removed", "Directorio eliminado")),
+            Err(e) => self.set_status(format!(
+                "{}: {e}",
+                i18n::t("Could not save config", "No se pudo guardar la configuración")
+            )),
         }
 
         if self.cwd == removed || !self.cwd.exists() {
@@ -701,11 +766,11 @@ impl App {
             .settings_selected
             .min(self.library_roots.len().saturating_sub(1));
 
-        self.status = if self.library_roots.is_empty() {
-            "No directories configured".to_string()
+        self.set_status(if self.library_roots.is_empty() {
+            i18n::t("No directories configured", "Sin directorios configurados")
         } else {
-            "Configuration reloaded".to_string()
-        };
+            i18n::t("Configuration reloaded", "Configuración recargada")
+        });
 
         if self.at_root_picker {
             self.show_root_picker();
@@ -780,7 +845,7 @@ impl App {
                     self.theme_selected = (self.theme_selected + 1).min(ui::THEMES.len() - 1);
                 }
                 SettingsFocus::Options => {
-                    self.options_selected = (self.options_selected + 1).min(4);
+                    self.options_selected = (self.options_selected + 1).min(5);
                 }
             },
             KeyCode::Up | KeyCode::Char('k') => match self.settings_focus {
@@ -799,38 +864,49 @@ impl App {
                 SettingsFocus::Themes => {
                     self.theme_idx = self.theme_selected;
                     let _ = config::save_theme(self.theme_idx);
-                    self.status = "Tema aplicado y guardado.".to_string();
+                    self.set_status(i18n::t("Theme applied and saved", "Tema aplicado y guardado"));
                 }
                 SettingsFocus::Options => {
                     if self.options_selected == 0 {
                         self.show_visualizer = !self.show_visualizer;
                         let _ = config::save_visualizer(self.show_visualizer);
-                        self.status = format!(
-                            "Visualizer {}",
-                            if self.show_visualizer { "on" } else { "off" }
-                        );
+                        self.set_status(format!(
+                            "{} {}",
+                            i18n::t("Visualizer", "Visualizador"),
+                            if self.show_visualizer {
+                                i18n::t("on", "activado")
+                            } else {
+                                i18n::t("off", "desactivado")
+                            }
+                        ));
                     } else if self.options_selected == 1 {
                         self.vis_style = if self.vis_style == 0 { 1 } else { 0 };
                         let _ = config::save_vis_style(self.vis_style);
-                        self.status = format!(
-                            "Visualizer style: {}",
+                        self.set_status(format!(
+                            "{}: {}",
+                            i18n::t("Visualizer style", "Estilo del visualizador"),
                             if self.vis_style == 0 {
-                                "Bar Chart"
+                                i18n::t("Bar Chart", "Barras")
                             } else {
-                                "Sparkline"
+                                i18n::t("Sparkline", "Sparkline")
                             }
-                        );
+                        ));
                     } else if self.options_selected == 2 {
                         self.vis_style = 2;
                         let _ = config::save_vis_style(self.vis_style);
-                        self.status = "Visualizer style: Oscilloscope".to_string();
+                        self.set_status(format!(
+                            "{}: {}",
+                            i18n::t("Visualizer style", "Estilo del visualizador"),
+                            i18n::t("Oscilloscope", "Osciloscopio")
+                        ));
                     } else if self.options_selected == 3 {
                         self.crt_style = (self.crt_style + 1) % config::CRT_STYLES.len();
                         let _ = config::save_crt_style(self.crt_style);
-                        self.status = format!(
-                            "CRT style: {}",
+                        self.set_status(format!(
+                            "{}: {}",
+                            i18n::t("CRT style", "Estilo CRT"),
                             config::CRT_STYLES[self.crt_style]
-                        );
+                        ));
                     } else if self.options_selected == 4 {
                         let next = config::CRT_CURVATURE_STEPS
                             .iter()
@@ -839,7 +915,20 @@ impl App {
                             .unwrap_or(config::CRT_CURVATURE_STEPS[0]);
                         self.crt_curvature = next;
                         let _ = config::save_crt_curvature(self.crt_curvature);
-                        self.status = format!("CRT curvature: {}%", self.crt_curvature);
+                        self.set_status(format!(
+                            "{}: {}%",
+                            i18n::t("CRT curvature", "Curvatura CRT"),
+                            self.crt_curvature
+                        ));
+                    } else if self.options_selected == 5 {
+                        self.language = if self.language == 1 { 0 } else { 1 };
+                        i18n::set(self.language);
+                        let _ = config::save_language(self.language);
+                        self.set_status(if self.language == 1 {
+                            "Idioma: Español"
+                        } else {
+                            "Language: English"
+                        });
                     }
                 }
             },
@@ -951,7 +1040,15 @@ impl App {
             KeyCode::Char(',') => self.seek_by(-5.0),
             KeyCode::Char('r') => {
                 self.repeat = !self.repeat;
-                self.status = format!("Repeat: {}", if self.repeat { "on" } else { "off" });
+                self.set_status(format!(
+                    "{}: {}",
+                    i18n::t("Repeat", "Repetición"),
+                    if self.repeat {
+                        i18n::t("on", "activada")
+                    } else {
+                        i18n::t("off", "desactivada")
+                    }
+                ));
             }
             KeyCode::Char('d') => {
                 self.random_mode = match self.random_mode {
@@ -983,6 +1080,8 @@ impl App {
                 self.view = View::Settings;
                 self.crt_style = config::load_crt_style();
                 self.crt_curvature = config::load_crt_curvature();
+                self.language = config::load_language();
+                i18n::set(self.language);
             }
             KeyCode::Tab => match self.view {
                 View::Browser => self.enter_now_playing(),

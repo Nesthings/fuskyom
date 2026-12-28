@@ -209,3 +209,30 @@ pub fn save_crt_curvature(pct: usize) -> std::io::Result<()> {
     }
     std::fs::write(path, pct.min(100).to_string())
 }
+
+fn language_path() -> Option<PathBuf> {
+    let mut dir = dirs::config_dir()?;
+    dir.push("fuskyom");
+    Some(dir.join("language.txt"))
+}
+
+/// 0 = English (default), 1 = Español.
+pub fn load_language() -> u8 {
+    let Some(path) = language_path() else {
+        return 0;
+    };
+    match std::fs::read_to_string(path).unwrap_or_default().trim() {
+        "es" | "ES" | "1" => 1,
+        _ => 0,
+    }
+}
+
+pub fn save_language(lang: u8) -> std::io::Result<()> {
+    let path = language_path().ok_or_else(|| {
+        std::io::Error::other("could not determine the config directory for this platform")
+    })?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(path, if lang == 1 { "es" } else { "en" })
+}
