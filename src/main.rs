@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
-use crossterm::event::{self, Event};
+use crossterm::event::{self, Event, KeyCode};
 
 use app::App;
 
@@ -225,6 +225,7 @@ fn run_app(
     event_rx: &mpsc::Receiver<player::PlayerEvent>,
     scope: &Arc<scope::ScopeBuffer>,
 ) -> anyhow::Result<()> {
+    let mut last_view = app.view;
     loop {
         app.poll_background();
         terminal.draw(|frame| ui::draw(frame, app, scope))?;
@@ -243,11 +244,28 @@ fn run_app(
             100
         };
         if event::poll(Duration::from_millis(tick_ms))? {
-            if let Event::Key(key) = event::read()? {
-                if key.kind == crossterm::event::KeyEventKind::Press {
-                    app.handle_key(key);
+            match event::read()? {
+                Event::Key(key) if key.kind == crossterm::event::KeyEventKind::Press => {
+                    // F5: repintado completo (rescata la pantalla si el terminal
+                    // se desincroniza, p. ej. tras redimensionar en Windows).
+                    if key.code == KeyCode::F(5) {
+                        terminal.clear()?;
+                    } else {
+                        app.handle_key(key);
+                    }
                 }
+                Event::Resize(_, _) => terminal.clear()?,
+                _ => {}
             }
+        }
+
+        // Al cambiar de vista (o de pestaña) se fuerza un repintado completo:
+        // en Windows Terminal el diff incremental puede dejar restos de la
+        // vista anterior (texto de la lista, trozos de portada) si el
+        // terminal se desincroniza; un clear + frame completo lo evita.
+        if app.view != last_view {
+            last_view = app.view;
+            terminal.clear()?;
         }
 
         if app.should_quit {
