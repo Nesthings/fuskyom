@@ -24,7 +24,52 @@ use anyhow::Result;
 use eframe::egui;
 use render::{CrtParams, TermRenderer};
 use session::PtySession;
+use std::io::Write as IoWrite;
+use std::path::PathBuf;
+use std::sync::atomic::Ordering;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
+
+static LOG: OnceLock<Mutex<std::fs::File>> = OnceLock::new();
+
+fn log_path() -> PathBuf {
+    std::env::temp_dir().join("fuskyom-crt.log")
+}
+
+fn log_init() {
+    if let Ok(f) = std::fs::File::create(log_path()) {
+        let _ = LOG.set(Mutex::new(f));
+    }
+}
+
+/// Escribe una línea al log de diagnóstico (%TEMP%\fuskyom-crt.log).
+pub fn log_line(msg: &str) {
+    if let Some(m) = LOG.get() {
+        if let Ok(mut f) = m.lock() {
+            let _ = writeln!(f, "{msg}");
+            let _ = f.flush();
+        }
+    }
+}
+
+/// Últimas líneas del log de stderr del hijo fuskyom (lo redirige él mismo).
+fn stderr_log_tail() -> String {
+    let p = std::env::temp_dir().join("fuskyom-stderr.log");
+    match std::fs::read_to_string(p) {
+        Ok(s) => {
+            let tail: String = s
+                .chars()
+                .rev()
+                .take(1500)
+                .collect::<String>()
+                .chars()
+                .rev()
+                .collect();
+            format!("--- fuskyom-stderr.log (final) ---\n{tail}")
+        }
+        Err(e) => format!("(no se pudo leer fuskyom-stderr.log: {e})"),
+    }
+}
 
 struct Cli {
     headless: bool,
@@ -121,11 +166,29 @@ fn unescape(s: &str) -> Vec<u8> {
 }
 
 fn headless(cli: &Cli) -> Result<()> {
+    log_line(&format!(
+        "headless: bin={:?} args={:?} cols={} rows={}",
+        cli.bin, cli.child_args, cli.cols, cli.rows
+    ));
     let mut sess = PtySession::spawn(&cli.bin, &cli.child_args, cli.cols, cli.rows, 0)?;
+    log_line(&format!("headless: pid={:?}", sess.child_pid()));
     std::thread::sleep(Duration::from_secs_f32(cli.wait));
     if let Some(k) = &cli.keys {
         sess.write(&unescape(k));
         std::thread::sleep(Duration::from_secs_f32(1.2));
+    }
+    let total = sess.bytes.load(Ordering::Relaxed);
+    log_line(&format!(
+        "headless: bytes={} eof={} exit={:?}",
+        total,
+        sess.eof.load(Ordering::Relaxed),
+        sess.poll_exit()
+    ));
+    if total == 0 {
+        eprintln!(
+            "AVISO: el proceso hijo no envió ningún byte al PTY.\n{}",
+            stderr_log_tail()
+        );
     }
     let mut params = CrtParams::default();
     params.set_phosphor(&cli.phosphor);
@@ -168,6 +231,8 @@ struct CrtApp {
     fps_t: Instant,
     frames: u32,
     fps: f32,
+    exit: Option<u32>,
+    exit_logged: bool,
 }
 
 impl CrtApp {
@@ -204,6 +269,8 @@ impl CrtApp {
             fps_t: Instant::now(),
             frames: 0,
             fps: 0.0,
+            exit: None,
+            exit_logged: false,
         }
     }
 
@@ -288,6 +355,17 @@ fn key_char(k: egui::Key) -> Option<char> {
 
 impl eframe::App for CrtApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if self.exit.is_none() {
+            if let Some(code) = self.sess.poll_exit() {
+                log_line(&format!(
+                    "gui: el hijo terminó con código {} (bytes={}, eof={})",
+                    code,
+                    self.sess.bytes.load(Ordering::Relaxed),
+                    self.sess.eof.load(Ordering::Relaxed)
+                ));
+                self.exit = Some(code);
+            }
+        }
         self.handle_input(ctx);
 
         egui::Window::new("CRT")
@@ -393,6 +471,42 @@ impl eframe::App for CrtApp {
                 }
             });
 
+        // Diagnóstico visible si el hijo muere o no manda nada.
+        let total = self.sess.bytes.load(Ordering::Relaxed);
+        let stalled = self.t0.elapsed().as_secs_f32() > 3.0 && total == 0;
+        if self.exit.is_some() || stalled {
+            if !self.exit_logged {
+                self.exit_logged = true;
+                log_line(&stderr_log_tail());
+            }
+            egui::Window::new("Problema con el proceso"
+            )
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .collapsible(false)
+            .resizable(true)
+            .show(ctx, |ui| {
+                if let Some(code) = self.exit {
+                    ui.label(format!("fuskyom terminó con código {code}."));
+                } else {
+                    ui.label("El proceso no ha enviado salida al PTY.");
+                }
+                ui.label(format!(
+                    "bytes recibidos: {total} · eof: {}",
+                    self.sess.eof.load(Ordering::Relaxed)
+                ));
+                if let Ok(fb) = self.sess.first_bytes.lock() {
+                    if !fb.is_empty() {
+                        ui.label(format!(
+                            "primeros bytes: {:?}",
+                            String::from_utf8_lossy(&fb).chars().take(200).collect::<String>()
+                        ));
+                    }
+                }
+                ui.label(format!("log: {}", log_path().display()));
+                ui.monospace(stderr_log_tail());
+            });
+        }
+
         self.frames += 1;
         let dt = self.fps_t.elapsed().as_secs_f32();
         if dt >= 0.5 {
@@ -410,6 +524,15 @@ impl eframe::App for CrtApp {
 
 fn main() -> Result<()> {
     let cli = parse_cli();
+    log_init();
+    log_line(&format!(
+        "inicio: os={} arch={} bin={:?} args={:?} headless={}",
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+        cli.bin,
+        cli.child_args,
+        cli.headless
+    ));
     if cli.headless {
         return headless(&cli);
     }

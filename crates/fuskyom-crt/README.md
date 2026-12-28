@@ -66,3 +66,20 @@ reemplazar el rasterizado de glifos por un atlas en GPU; la interfaz de
 - 1232×714 px: ~200 ms/frame en headless (~5 fps, aceptable para capturas).
 - En un escritorio real los sliders permiten bajar `bloom`/resolución; el
   siguiente paso (wgpu/WGSL) lo saca de CPU.
+
+## ConPTY en Windows: handles del hijo
+
+`portable-pty 0.9` lanza al hijo con `STARTF_USESTDHANDLES` y los tres handles
+en `INVALID_HANDLE_VALUE`. En ConPTY eso puede deixar al hijo con handles de
+consola inválidos (crossterm no obtiene el tamaño y fuskyom muere en silencio;
+pantalla negra con sólo el cursor). El crate está vendorizado en
+`crates/vendor/portable-pty` con dos parches en `src/win/psuedocon.rs`:
+- `hStdInput/hStdOutput/hStdError = NULL` (el pseudoconsole rellena los
+  handles de consola del hijo).
+- flags de `CreatePseudoConsole` en `0` (se quita `PSEUDOCONSOLE_WIN32_INPUT_MODE`,
+  que esperaba entrada en win32-input-mode y rompía las teclas ANSI).
+
+Diagnóstico: `fuskyom-crt` escribe `%TEMP%\fuskyom-crt.log` (OS, spawn, bytes
+recibidos, primeros bytes, salida del hijo). Si el hijo termina o no llega
+nada en 3 s, la ventana muestra un aviso con el final de
+`%TEMP%\fuskyom-stderr.log`.

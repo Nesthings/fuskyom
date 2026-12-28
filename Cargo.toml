@@ -35,4 +35,5 @@ windows-sys = { version = "0.59", features = [
 
 [workspace]
 members = ["crates/fuskyom-crt"]
+exclude = ["crates/vendor/portable-pty"]
 resolver = "2"
